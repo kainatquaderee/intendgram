@@ -1,0 +1,324 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Read-only for the build job; only the publish job below may write, and only to
+# the release it is publishing.
+permissions:
+  contents: read
+
+env:
+  # The APK assertions compare the packaged manifest against these values, so a
+  # version bump that misses either app/build.gradle.kts or this file fails the
+  # build instead of shipping a mislabelled artifact. Keep the two in step.
+  INTENDGRAM_VERSION_NAME: "0.1.0"
+  INTENDGRAM_VERSION_CODE: "1"
+
+jobs:
+  android:
+    name: Lint, test, build, package
+    runs-on: ubuntu-latest
+    # The publish job below only runs when this is true, so tagging a commit on a
+    # repository without signing secrets skips the release with a clear message
+    # instead of failing on a missing artifact.
+    outputs:
+      have_signing: ${{ steps.signing.outputs.have_signing }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # GitHub's Ubuntu images ship the SDK. We only install what is missing, and
+      # we call sdkmanager directly: android-actions/setup-android still asks for
+      # the legacy "tools" package, which current cmdline-tools no longer provide.
+      - name: Android SDK
+        run: |
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          test -n "$sdk_root" && test -d "$sdk_root" || {
+            echo "::error::No Android SDK on this runner"; exit 1; }
+          sdkmanager_bin="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager_bin" ]; then
+            sdkmanager_bin="$(find "$sdk_root/cmdline-tools" -maxdepth 3 -name sdkmanager -type f | sort | tail -1)"
+          fi
+          if [ ! -d "$sdk_root/platforms/android-35" ] || [ ! -d "$sdk_root/build-tools/35.0.0" ]; then
+            yes | "$sdkmanager_bin" --licenses > /dev/null || true
+            yes | "$sdkmanager_bin" "platforms;android-35" "build-tools;35.0.0" "platform-tools" > /dev/null
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # The release build type refuses to package without a key, so a debug-signed
+      # artifact can never be shipped by accident. When the secrets are present we
+      # export them for Gradle; when they are not, the release step below is
+      # skipped and the debug APK is still built, tested and uploaded.
+      - name: Configure release signing
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.INTENDGRAM_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.INTENDGRAM_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.INTENDGRAM_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.INTENDGRAM_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/intendgram.jks"
+            {
+              echo "INTENDGRAM_KEYSTORE_PATH=$RUNNER_TEMP/intendgram.jks"
+              echo "INTENDGRAM_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "INTENDGRAM_KEY_ALIAS=$KEY_ALIAS"
+              echo "INTENDGRAM_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "have_signing=true" >> "$GITHUB_OUTPUT"
+            echo "Release APK will be signed with the configured key." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "have_signing=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No release signing secret set; the release package is skipped and only the debug APK is uploaded."
+            echo "Release APK skipped: no signing secret on this repository." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Lint
+        run: ./gradlew lintDebug
+
+      # Runs before anything is packaged or uploaded: a failing unit test must
+      # stop the run even though it would not change the APK itself.
+      - name: Unit tests
+        run: ./gradlew :app:testDebugUnitTest
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug
+
+      # The assertions run on the APKs as built, before any artifact is uploaded,
+      # so a green run cannot publish a mislabelled or misaligned package.
+      - name: Verify debug APK
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          build_tools="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          for tool in aapt2 zipalign apksigner; do
+            test -x "$build_tools/$tool" || {
+              echo "::error::$tool not found in $build_tools"; exit 1; }
+          done
+          python3 - "app/build/outputs/apk/debug/app-debug.apk" \
+            "$build_tools/aapt2" "$build_tools/zipalign" "$build_tools/apksigner" \
+            "$INTENDGRAM_VERSION_NAME" "$INTENDGRAM_VERSION_CODE" <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          apk, aapt2, zipalign, apksigner, want_name, want_code = sys.argv[1:7]
+          want_code = int(want_code)
+
+          failures = []
+
+
+          def fail(message):
+              failures.append(message)
+
+
+          if not os.path.exists(apk):
+              fail(f"{apk} was not produced")
+          else:
+              tree = subprocess.run(
+                  [aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", apk],
+                  capture_output=True, text=True, check=True,
+              ).stdout
+              code = name = extract = None
+              for line in tree.splitlines():
+                  if "versionCode(0x0101021b)=" in line:
+                      code = int(line.rsplit("=", 1)[1].strip())
+                  elif "versionName(0x0101021c)=" in line:
+                      name = line.split('"')[1]
+                  elif "extractNativeLibs(0x010104ea)=" in line:
+                      extract = line.rsplit("=", 1)[1].strip()
+              if code != want_code:
+                  fail(f"debug: versionCode is {code}, expected {want_code}")
+              if name != want_name:
+                  fail(f"debug: versionName is {name}, expected {want_name}")
+              if extract != "false":
+                  fail(f"debug: extractNativeLibs is {extract}, expected false")
+
+              aligned = subprocess.run(
+                  [zipalign, "-c", "-P", "16", "4", apk], capture_output=True, text=True)
+              if aligned.returncode != 0:
+                  fail(f"debug: not 16 KB aligned: {aligned.stdout}{aligned.stderr}".strip())
+
+              signed = subprocess.run(
+                  [apksigner, "verify", "--print-certs", apk], capture_output=True, text=True)
+              if signed.returncode != 0:
+                  fail(f"debug: signature does not verify: {signed.stdout}{signed.stderr}".strip())
+
+              mib = os.path.getsize(apk) / (1024 * 1024)
+              print(f"debug  {mib:.1f} MiB  {name} ({code})  16K aligned, signed")
+
+          if failures:
+              for failure in failures:
+                  print(f"::error::{failure}")
+              sys.exit(1)
+          print("All debug APK assertions passed.")
+          PY
+
+      - name: Build release APK
+        if: steps.signing.outputs.have_signing == 'true'
+        run: ./gradlew assembleRelease
+
+      - name: Verify release APK
+        if: steps.signing.outputs.have_signing == 'true'
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          build_tools="$(find "$sdk_root/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          python3 - "app/build/outputs/apk/release/app-release.apk" \
+            "$build_tools/aapt2" "$build_tools/zipalign" "$build_tools/apksigner" \
+            "$INTENDGRAM_VERSION_NAME" "$INTENDGRAM_VERSION_CODE" <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          apk, aapt2, zipalign, apksigner, want_name, want_code = sys.argv[1:7]
+          want_code = int(want_code)
+
+          failures = []
+
+
+          def fail(message):
+              failures.append(message)
+
+
+          if not os.path.exists(apk):
+              fail(f"{apk} was not produced")
+          else:
+              tree = subprocess.run(
+                  [aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", apk],
+                  capture_output=True, text=True, check=True,
+              ).stdout
+              code = name = extract = None
+              for line in tree.splitlines():
+                  if "versionCode(0x0101021b)=" in line:
+                      code = int(line.rsplit("=", 1)[1].strip())
+                  elif "versionName(0x0101021c)=" in line:
+                      name = line.split('"')[1]
+                  elif "extractNativeLibs(0x010104ea)=" in line:
+                      extract = line.rsplit("=", 1)[1].strip()
+              if code != want_code:
+                  fail(f"release: versionCode is {code}, expected {want_code}")
+              if name != want_name:
+                  fail(f"release: versionName is {name}, expected {want_name}")
+              if extract != "false":
+                  fail(f"release: extractNativeLibs is {extract}, expected false")
+
+              aligned = subprocess.run(
+                  [zipalign, "-c", "-P", "16", "4", apk], capture_output=True, text=True)
+              if aligned.returncode != 0:
+                  fail(f"release: not 16 KB aligned: {aligned.stdout}{aligned.stderr}".strip())
+
+              signed = subprocess.run(
+                  [apksigner, "verify", "--print-certs", apk], capture_output=True, text=True)
+              if signed.returncode != 0:
+                  fail(f"release: signature does not verify: {signed.stdout}{signed.stderr}".strip())
+              elif "CN=Android Debug" in signed.stdout:
+                  fail("release: signed with the debug key")
+
+              mib = os.path.getsize(apk) / (1024 * 1024)
+              print(f"release  {mib:.1f} MiB  {name} ({code})  16K aligned, signed with the release key")
+
+          if failures:
+              for failure in failures:
+                  print(f"::error::{failure}")
+              sys.exit(1)
+          print("All release APK assertions passed.")
+          PY
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: intendgram-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload release APK
+        if: steps.signing.outputs.have_signing == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: intendgram-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+  # Publishing is the only thing that needs write access, so it lives in its own
+  # job instead of granting `contents: write` to every step that compiles and runs
+  # this repository's code.
+  publish:
+    name: Publish release
+    needs: android
+    if: startsWith(github.ref, 'refs/tags/v') && needs.android.outputs.have_signing == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release APK
+        uses: actions/download-artifact@v4
+        with:
+          name: intendgram-release
+          path: release-apk
+
+      # The artifact is uploaded under Gradle's own name. A download link that
+      # says `app-release.apk` tells nobody which version it is, so the file is
+      # renamed to carry the tag before it is attached.
+      - name: Name the assets
+        id: assets
+        run: |
+          set -euo pipefail
+          apk="$(find release-apk -name '*.apk' -type f | head -n 1)"
+          test -n "$apk" || { echo "::error::the release artifact carried no APK"; exit 1; }
+          named="Intendgram-${GITHUB_REF_NAME}.apk"
+          mv "$apk" "release-apk/$named"
+          cd release-apk
+          sha256sum ./*.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          echo "apk=$named" >> "$GITHUB_OUTPUT"
+
+      - name: Publish release for tags
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-apk/*.apk
+            release-apk/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          body: |
+            Intendgram ${{ env.INTENDGRAM_VERSION_NAME }} — Instagram in a fast,
+            ad-free Android shell: the real instagram.com in Android's WebView with
+            a host-level ad and tracker blocker, feed-post filtering, and one clean
+            native header.
+
+            **${{ steps.assets.outputs.apk }}** is signed with the Intendgram release
+            key, 16 KB aligned, and built from tag `${{ github.ref_name }}`.
+            Verify it against `SHA256SUMS.txt` before installing. Android 8.0
+            (SDK 26) or newer.
+
+            ```sh
+            adb install -r ${{ steps.assets.outputs.apk }}
+            ```
+
+            `-r` only upgrades an install that carries the same signing key. A debug
+            build from this repository is signed with the debug key instead, so it has
+            to be removed first — which also clears the app's Instagram session:
+
+            ```sh
+            adb uninstall dev.intendgram && adb install ${{ steps.assets.outputs.apk }}
+            ```
+
+            Intendgram is an independent client and is not affiliated with Instagram
+            or Meta Platforms, Inc.

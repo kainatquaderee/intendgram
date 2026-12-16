@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window background; the Compose palette in ui/theme/Theme.kt is the
+         source of truth for colours, so nothing else is duplicated here. -->
+    <color name="intendgram_bg">#FF0A0A0C</color>
+    <color name="ic_launcher_background">#FF111116</color>
+</resources>

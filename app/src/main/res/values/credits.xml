@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Author identity, rendered from the project's .SECRETS.env (which is git-ignored).
+  This file is the committed result, so the app builds anywhere.
+-->
+<resources>
+    <string name="about_author_name" translatable="false">kainatquaderee</string>
+    <string name="about_author_handle" translatable="false">\@Kainat Quaderee</string>
+    <string name="about_author_url" translatable="false">https://github.com/kainatquaderee</string>
+</resources>

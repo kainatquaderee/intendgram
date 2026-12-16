@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Intendgram — Instagram in a fast, ad-free shell</title>
+    <meta
+      name="description"
+      content="Intendgram wraps instagram.com in Android's WebView and adds an ad and tracker blocker, feed-post filtering and one clean native header. No ads, no bloat, no app-store nags."
+    />
+    <meta name="theme-color" content="#0a0a0c" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <a class="brand" href="#top">
+          <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <rect x="4" y="4" width="40" height="40" rx="13" stroke="#E1306C" stroke-width="3.4" />
+            <circle cx="24" cy="24" r="10.5" stroke="#F3F3F6" stroke-width="3.2" />
+            <circle cx="24" cy="24" r="3.4" fill="#E1306C" />
+            <circle cx="35" cy="13" r="2.6" fill="#F3F3F6" />
+          </svg>
+          Intendgram
+        </a>
+        <nav>
+          <a href="#features">Features</a>
+          <a href="#blocking">Blocking</a>
+          <a href="#install">Install</a>
+          <a href="#faq">FAQ</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- ------------------------------------------------------------ hero -->
+      <section class="hero" style="border-top: none">
+        <div class="wrap">
+          <div class="mark">
+            <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
+              <rect x="4" y="4" width="40" height="40" rx="13" stroke="#E1306C" stroke-width="3" />
+              <circle cx="24" cy="24" r="10.5" stroke="#F3F3F6" stroke-width="3" />
+              <circle cx="24" cy="24" r="3.4" fill="#E1306C" />
+              <circle cx="35" cy="13" r="2.6" fill="#F3F3F6" />
+            </svg>
+          </div>
+
+          <div class="badge"><span class="dot"></span> v0.1.0 · Android 8.0+</div>
+
+          <h1>Instagram, <em>without the noise.</em></h1>
+          <p class="lede">
+            Intendgram runs the real instagram.com inside Android's WebView, then adds a
+            host-level ad blocker, feed-post filtering, and a single clean header of its own.
+            No ads, no trackers, no app-store nags — just the feed.
+          </p>
+
+          <div class="cta">
+            <a class="btn primary" href="https://github.com/intendgram/intendgram/releases/latest">
+              Download the APK
+            </a>
+            <a class="btn ghost" href="#blocking">How blocking works</a>
+          </div>
+
+          <p class="meta">
+            One universal APK · ~10 MB · signed, 16 KB page aligned
+          </p>
+        </div>
+      </section>
+
+      <!-- -------------------------------------------------------- features -->
+      <section id="features">
+        <div class="wrap">
+          <h2>What you get</h2>
+          <div class="grid">
+            <div class="card">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 4.5-3.2 8.3-8 9-4.8-.7-8-4.5-8-9V7l8-4z"/></svg>
+              <h3>Ad &amp; tracker blocking</h3>
+              <p>
+                Third-party ad, analytics and tracking hosts are stopped before they ever
+                load — a blacklist served from the app, not a proxy.
+              </p>
+            </div>
+            <div class="card">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+              <h3>Sponsored posts removed</h3>
+              <p>
+                "Sponsored" and paid-partnership posts, and "Suggested for you" filler, are
+                removed inside the feed where host blocking can't reach them.
+              </p>
+            </div>
+            <div class="card">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 4v5"/></svg>
+              <h3>One clean header</h3>
+              <p>
+                A slim native bar — back, forward, refresh, home, menu — replaces Instagram's
+                own, so there is a single header, and it's yours to use.
+              </p>
+            </div>
+            <div class="card">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
+              <h3>Built to be fast</h3>
+              <p>
+                One WebView for the whole process, disk caching, offscreen rasterisation and
+                a lean dependency set. Nothing to warm up twice.
+              </p>
+            </div>
+            <div class="card">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M8 11l4 4 4-4M5 21h14"/></svg>
+              <h3>Kills the app nags</h3>
+              <p>
+                "Open in app", "Get the app" and store links are hidden and defused. You are
+                already in a client; you'll never be pushed out to one.
+              </p>
+            </div>
+            <div class="card">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg>
+              <h3>Mostly vanilla</h3>
+              <p>
+                No background playback, no downloads, no reimagined feed. It is Instagram's
+                own web app, with a blocker and a header — and nothing else in the way.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- -------------------------------------------------------- blocking -->
+      <section id="blocking">
+        <div class="wrap">
+          <h2>How blocking works</h2>
+          <div class="two">
+            <div class="card">
+              <h3>Hosts, stopped cold</h3>
+              <ul class="check">
+                <li><b>Third-party ad &amp; tracker hosts</b> — rejected before a request leaves the WebView.</li>
+                <li><b>Instagram's own telemetry paths</b> — beacon and logging endpoints dropped.</li>
+                <li><b>Meta infrastructure is never touched</b> — login, feed and media still work.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <h3>Posts, removed in-page</h3>
+              <ul class="check">
+                <li><b>"Sponsored" labels</b> and paid partnerships, matched on the exact leaf text.</li>
+                <li><b>"Suggested for you"</b> filler posts inside the feed.</li>
+                <li><b>App-install promos</b> hidden and their deep links defused.</li>
+              </ul>
+            </div>
+          </div>
+          <div class="note">
+            Ads inside Instagram's feed are served by Instagram itself, so they can't be
+            blocked by host. Those are filtered in the page instead — a small script that
+            looks for the exact labels Instagram uses.
+          </div>
+        </div>
+      </section>
+
+      <!-- --------------------------------------------------------- install -->
+      <section id="install">
+        <div class="wrap">
+          <h2>Install</h2>
+          <ol class="steps">
+            <li>
+              <b>Download the APK</b> from the
+              <a href="https://github.com/intendgram/intendgram/releases/latest">releases page</a>.
+            </li>
+            <li>
+              <b>Allow installs</b> from your browser or file manager if your device asks —
+              standard for any app installed outside a store.
+            </li>
+            <li>
+              <b>Open Intendgram and log in</b> to Instagram. You log in on Instagram's own
+              page; the session is kept in the app's WebView cookie store.
+            </li>
+          </ol>
+          <div style="margin-top: 18px">
+            <pre><code># or, from a computer with adb:
+adb install -r Intendgram-v0.1.0.apk</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- ------------------------------------------------------------- faq -->
+      <section id="faq">
+        <div class="wrap">
+          <h2>FAQ</h2>
+          <div class="grid">
+            <div class="card">
+              <h3>Do I need to log in?</h3>
+              <p>
+                Yes — Instagram requires it for most of the app. You sign in on Instagram's
+                own login page, exactly as you would in a browser.
+              </p>
+            </div>
+            <div class="card">
+              <h3>Is this the Instagram app?</h3>
+              <p>
+                No. Intendgram is an independent client that runs the Instagram website in
+                the browser engine built into Android. It is not affiliated with Instagram or
+                Meta.
+              </p>
+            </div>
+            <div class="card">
+              <h3>Where does my data go?</h3>
+              <p>
+                Nowhere new. Everything loads straight from instagram.com into the app's own
+                WebView. Intendgram has no server, no analytics and no account of its own.
+              </p>
+            </div>
+            <div class="card">
+              <h3>How do I clear my session?</h3>
+              <p>
+                Settings → Data → <b>Clear Instagram data</b>. That wipes cookies and cache
+                and returns you to a logged-out Instagram.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>
+          Intendgram is an independent client and is not affiliated with, endorsed by, or
+          connected to Instagram or Meta Platforms, Inc.
+        </span>
+        <a href="https://github.com/intendgram/intendgram">Source on GitHub</a>
+      </div>
+    </footer>
+  </body>
+</html>
