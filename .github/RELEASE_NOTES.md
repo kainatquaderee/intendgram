@@ -1,16 +1,16 @@
-# Intendgram 0.1.1
+# Intendgram 0.1.2
 
 Instagram in a fast, ad-free Android shell.
 
-## What's new in 0.1.1
+## What's new in 0.1.2
 
-- **Ads labelled "Ad" are now removed.** Instagram stopped printing "Sponsored"
-  on most ads and now shows a bare **"Ad"** in the post header. That label is
-  matched now, so those posts disappear like the rest.
-- **Late labels are caught.** Instagram often mounts a post first and fills in
-  its "Ad" / "Sponsored" label as text afterwards. The filter watches text
-  changes too, and re-sweeps the feed periodically, so a delayed label no longer
-  slips through.
+- **Every "Ad" post is now removed.** The first pass missed ads whose header has
+  no profile link and whose label sits deep in the markup. The filter now finds
+  the marker by where it sits (the thin header strip at the top of the post),
+  so those ads are caught too.
+- **No false positives.** A user whose handle is literally "ad", or a caption
+  that just reads "ad", is left alone — the marker is only removed when it is a
+  plain header label, not a link or a caption.
 
 ## Everything else
 
@@ -29,7 +29,7 @@ Sign in on Instagram's own login page; the session stays in the app's WebView.
 ## Install
 
 ```sh
-adb install -r Intendgram-v0.1.1.apk
+adb install -r Intendgram-v0.1.2.apk
 ```
 
 Android 8.0 (SDK 26) or newer. One universal APK, ~10 MB, signed with APK

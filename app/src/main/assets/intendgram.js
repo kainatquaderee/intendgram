@@ -49,17 +49,25 @@
   var GENERIC = { "ad": 1 };
 
   // Is this leaf the post header's paid marker, and not, say, a user who happens
-  // to be called "Ad"? The marker sits beside the profile link: either as a
-  // sibling inside the same header box, or as plain text inside a link that also
-  // carries the (longer) username.
+  // to be called "Ad" or a caption that just says "ad"?
+  //
+  // Two things rule out the false positives:
+  //   * A username is a link. The marker is not — Instagram prints it as plain
+  //     text (and on some ads it even drops the profile link entirely), so a
+  //     leaf with no `a[href]` around it cannot be a username. If it *is* inside
+  //     a link, only a link whose text is longer than the label (username +
+  //     label glued together) counts as the marker.
+  //   * A caption/comment lives far below the media. The marker sits in the
+  //     header strip, within the first ~60px of the article. Measuring the
+  //     vertical gap to the article top separates the two without relying on
+  //     Instagram's ever-changing class names.
   function isHeaderLabel(el, label) {
     var a = el.closest("a[href]");
     if (a) return (a.textContent || "").trim().length > label.length + 1;
-    var box = el.parentElement;
-    if (!box) return false;
-    if (box.querySelector("a[href]")) return true;
-    var up = box.parentElement;
-    return !!(up && up.querySelector("a[href]"));
+    var art = el.closest("article");
+    if (!art) return false;
+    var dy = el.getBoundingClientRect().top - art.getBoundingClientRect().top;
+    return dy >= -4 && dy <= 96;
   }
 
   function labelOf(article) {
