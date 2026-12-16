@@ -39,7 +39,7 @@ Grab the APK from the [releases page](https://github.com/kainatquaderee/intendgr
 and install it, or:
 
 ```sh
-adb install -r Intendgram-v0.1.0.apk
+adb install -r Intendgram-v0.1.1.apk
 ```
 
 Android 8.0 (SDK 26) or newer. Then open the app and log in to Instagram on

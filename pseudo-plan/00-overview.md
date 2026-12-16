@@ -15,7 +15,7 @@ and chrome are all retuned for Instagram. No KFC for this project (user call).
 ```
 settings.gradle.kts / build.gradle.kts / gradle.properties / local.properties
 gradle/wrapper/*        (copied verbatim from wetubeZero — Gradle 8.13)
-app/build.gradle.kts    namespace+applicationId dev.intendgram, v0.1.0 (code 1)
+app/build.gradle.kts    namespace+applicationId dev.intendgram, v0.1.1 (code 2)
 app/src/main/AndroidManifest.xml
 app/src/main/assets/
     intendgram.js         injected @document-start page script (ad-killer + bridge)

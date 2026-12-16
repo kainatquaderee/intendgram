@@ -2,9 +2,9 @@
  * intendgram.js — injected into every page at document start.
  *
  * Two jobs, nothing else:
- *   1. Hide Instagram's first-party ads (the "Sponsored" / "Suggested for you"
- *      feed posts) that a URL blacklist can never catch, because they come from
- *      instagram.com like any normal post.
+ *   1. Hide Instagram's first-party ads (the "Ad" / "Sponsored" / "Suggested for
+ *      you" feed posts) that a URL blacklist can never catch, because they come
+ *      from instagram.com like any normal post.
  *   2. Hide Instagram's own top header, so the app has one header — our native
  *      one — instead of two.
  *
@@ -39,8 +39,28 @@
   // Exact, lowercased leaf labels that mark a feed post as paid or filler. Exact
   // matching (not "contains") is the whole trick: it will not fire on a caption
   // that merely mentions the word "sponsored".
-  var PAID = { "sponsored": 1, "paid partnership": 1, "paid partnership with": 1 };
+  //
+  // Instagram no longer prints "Sponsored" on every ad — most now carry a bare
+  // "Ad" in the post header. "ad" is short enough to collide with a username or
+  // a one-word caption, so it only counts when it really sits in the header
+  // (see isHeaderLabel).
+  var PAID = { "sponsored": 1, "ad": 1, "paid partnership": 1, "paid partnership with": 1 };
   var FILLER = { "suggested for you": 1 };
+  var GENERIC = { "ad": 1 };
+
+  // Is this leaf the post header's paid marker, and not, say, a user who happens
+  // to be called "Ad"? The marker sits beside the profile link: either as a
+  // sibling inside the same header box, or as plain text inside a link that also
+  // carries the (longer) username.
+  function isHeaderLabel(el, label) {
+    var a = el.closest("a[href]");
+    if (a) return (a.textContent || "").trim().length > label.length + 1;
+    var box = el.parentElement;
+    if (!box) return false;
+    if (box.querySelector("a[href]")) return true;
+    var up = box.parentElement;
+    return !!(up && up.querySelector("a[href]"));
+  }
 
   function labelOf(article) {
     var els = article.querySelectorAll("span, div, a, h2, h3");
@@ -49,7 +69,10 @@
       if (el.children.length) continue;            // leaves only
       var t = (el.textContent || "").trim().toLowerCase();
       if (!t || t.length > 32) continue;
-      if (PAID[t]) return { kind: "paid", label: t };
+      if (PAID[t]) {
+        if (GENERIC[t] && !isHeaderLabel(el, t)) continue;
+        return { kind: "paid", label: t };
+      }
       if (FILLER[t]) return { kind: "filler", label: t };
     }
     return null;
@@ -217,15 +240,19 @@
     var observer = new MutationObserver(schedule);
     var start = function () {
       var root = document.body || document.documentElement;
-      if (root) observer.observe(root, { childList: true, subtree: true });
+      // characterData matters: Instagram often mounts the post first and pours
+      // the "Ad" / "Sponsored" label in as text afterwards, which a childList-only
+      // observer would never see.
+      if (root) observer.observe(root, { childList: true, subtree: true, characterData: true });
       schedule();
     };
     if (document.body) start();
     else document.addEventListener("DOMContentLoaded", start, { once: true });
 
-    // Instagram swaps the top bar in and out during client-side navigation; a
-    // lazy poll keeps it (and the app-promo bars) hidden without an observer storm.
-    setInterval(function () { hideTopBar(); hidePromos(); }, 2000);
+    // Instagram swaps the top bar in and out during client-side navigation, and
+    // lazily fills in post labels; a lazy poll re-runs the full sweep so a late
+    // "Ad" is caught even if no mutation announced it.
+    setInterval(schedule, 2000);
   }
 
   boot();
