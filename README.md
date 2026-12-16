@@ -35,7 +35,7 @@ Not affiliated with Instagram or Meta Platforms, Inc.
 
 ## Install
 
-Grab the APK from the [releases page](https://github.com/intendgram/intendgram/releases/latest)
+Grab the APK from the [releases page](https://github.com/kainatquaderee/intendgram/releases/latest)
 and install it, or:
 
 ```sh
@@ -117,4 +117,6 @@ pseudo-plan/                        plans, notes and drafts (not shipped)
 
 ## Licence
 
-No licence granted yet.
+MIT — see [LICENSE](LICENSE).
+
+Built by [kainatquaderee](https://github.com/kainatquaderee).
