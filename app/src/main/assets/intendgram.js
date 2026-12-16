@@ -1,12 +1,16 @@
 /*
  * intendgram.js — injected into every page at document start.
  *
- * Two jobs, nothing else:
- *   1. Hide Instagram's first-party ads (the "Ad" / "Sponsored" / "Suggested for
- *      you" feed posts) that a URL blacklist can never catch, because they come
- *      from instagram.com like any normal post.
- *   2. Hide Instagram's own top header, so the app has one header — our native
- *      one — instead of two.
+ * Three jobs, nothing else:
+ *   1. Remove Instagram's first-party ads. These are served from instagram.com
+ *      like any normal post, so a URL blacklist can never reach them. We drop
+ *      them out of the GraphQL/JSON response *before Instagram's React tree sees
+ *      them* — an ad that never enters the feed list can never be rendered, and,
+ *      unlike hiding a rendered post, this leaves Instagram's virtualised feed
+ *      sizing completely untouched (hiding a mounted post poisons its size
+ *      estimator and blanks the feed on a hard fling).
+ *   2. Hide Instagram's own top header, so the app has one header — ours.
+ *   3. Kill the "open in the app" / install nags and their deep links.
  *
  * The host drives it through window.__ig.cmd(...) and reads reports back through
  * Intendgram.post(...). Keep this file boring and defensive: it runs inside a
@@ -16,13 +20,13 @@
   if (window.__ig) return;
 
   var cfg = {
-    hideSponsored: true,
-    hideSuggested: true,
-    hideChrome: true
+    hideSponsored: true,   // drop feed `ad` nodes / reels ad units
+    hideSuggested: true,   // drop feed "Suggested for you" fillers
+    hideChrome: true       // hide Instagram's top bar
   };
 
   var removed = 0;
-  var scheduled = false;
+
   /* ------------------------------------------------------------ reporting */
 
   function report(type, extra) {
@@ -34,75 +38,166 @@
     } catch (e) { /* never let reporting break the page */ }
   }
 
-  /* --------------------------------------------------- ad / filler removal */
-
-  // Exact, lowercased leaf labels that mark a feed post as paid or filler. Exact
-  // matching (not "contains") is the whole trick: it will not fire on a caption
-  // that merely mentions the word "sponsored".
+  /* ------------------------------------------------- layer 1: ad data removal */
   //
-  // Instagram no longer prints "Sponsored" on every ad — most now carry a bare
-  // "Ad" in the post header. "ad" is short enough to collide with a username or
-  // a one-word caption, so it only counts when it really sits in the header
-  // (see isHeaderLabel).
-  var PAID = { "sponsored": 1, "ad": 1, "paid partnership": 1, "paid partnership with": 1 };
-  var FILLER = { "suggested for you": 1 };
-  var GENERIC = { "ad": 1 };
-
-  // Is this leaf the post header's paid marker, and not, say, a user who happens
-  // to be called "Ad" or a caption that just says "ad"?
+  // Confirmed on device. Every ad Instagram shows us arrives as data first:
   //
-  // Two things rule out the false positives:
-  //   * A username is a link. The marker is not — Instagram prints it as plain
-  //     text (and on some ads it even drops the profile link entirely), so a
-  //     leaf with no `a[href]` around it cannot be a username. If it *is* inside
-  //     a link, only a link whose text is longer than the label (username +
-  //     label glued together) counts as the marker.
-  //   * A caption/comment lives far below the media. The marker sits in the
-  //     header strip, within the first ~60px of the article. Measuring the
-  //     vertical gap to the article top separates the two without relying on
-  //     Instagram's ever-changing class names.
-  function isHeaderLabel(el, label) {
-    var a = el.closest("a[href]");
-    if (a) return (a.textContent || "").trim().length > label.length + 1;
-    var art = el.closest("article");
-    if (!art) return false;
-    var dy = el.getBoundingClientRect().top - art.getBoundingClientRect().top;
-    return dy >= -4 && dy <= 96;
-  }
+  //   feed   xdt_api__v1__feed__timeline__connection.edges[]
+  //            node.ad           -> paid "Ad" / "Sponsored" post
+  //            node.explore_story -> "Suggested for you" filler post
+  //   reels  xdt_injected_reels_units.ad_media_items[]
+  //            { __typename:"XDTAdMediaItem", ad_id, client_gap_rules{...}, items[] }
+  //
+  // Instagram loads all of this with XMLHttpRequest (not fetch). We rewrite the
+  // response in place: filter JSON -> mutated JSON. Nothing else changes.
 
-  function labelOf(article) {
-    var els = article.querySelectorAll("span, div, a, h2, h3");
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      if (el.children.length) continue;            // leaves only
-      var t = (el.textContent || "").trim().toLowerCase();
-      if (!t || t.length > 32) continue;
-      if (PAID[t]) {
-        if (GENERIC[t] && !isHeaderLabel(el, t)) continue;
-        return { kind: "paid", label: t };
-      }
-      if (FILLER[t]) return { kind: "filler", label: t };
+  function isAdNode(n) {
+    if (!n || typeof n !== "object") return false;
+    if (n.ad != null) return true;                       // feed ad slot
+    if (n.ad_id != null && typeof n.__typename === "string" && /ad/i.test(n.__typename)) {
+      return true;                                      // injected ad unit
     }
-    return null;
+    return false;
   }
 
-  function hide(node) {
-    if (!node || node.dataset.ighidden === "1") return false;
-    node.dataset.ighidden = "1";
-    node.style.display = "none";
+  function isFillerNode(n) {
+    if (!cfg.hideSuggested) return false;
+    return !!(n && typeof n === "object" && n.explore_story != null);
+  }
+
+  // Returns true if the object (recursively) carried any ad that we dropped.
+  //
+  // Ads only ever live at an edge/unit level, so once a list is handled we do
+  // NOT descend into its elements — the walk stays shallow and cheap.
+  function filterObj(o) {
+    if (!o || typeof o !== "object") return false;
+    var changed = false;
+
+    // Feed / clips connections: keep only real posts.
+    if (Array.isArray(o.edges)) {
+      var kept = [];
+      for (var i = 0; i < o.edges.length; i++) {
+        var e = o.edges[i];
+        var n = e && e.node;
+        if (!cfg.hideSponsored || (!isAdNode(n) && !isFillerNode(n))) kept.push(e);
+      }
+      if (kept.length !== o.edges.length) {
+        if (typeof o.count === "number") o.count = kept.length;
+        o.edges = kept;
+        changed = true;
+      }
+    }
+
+    for (var k in o) {
+      if (k === "edges") continue;
+      var v = o[k];
+      if (!v || typeof v !== "object") continue;
+      if (Array.isArray(v)) {
+        // Array of nodes (reels ad units, injected units, …): drop the ad ones.
+        var ad = false;
+        for (var j = 0; cfg.hideSponsored && j < v.length; j++) if (isAdNode(v[j])) { ad = true; break; }
+        if (ad) {
+          var slim = [];
+          for (j = 0; j < v.length; j++) if (!isAdNode(v[j])) slim.push(v[j]);
+          o[k] = slim;
+          changed = true;
+        } else {
+          for (j = 0; j < v.length; j++) if (filterObj(v[j])) changed = true;
+        }
+      } else if (filterObj(v)) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function filterText(t) {
+    if (typeof t !== "string") return t;
+    // Cheap gate: only ad-bearing payloads carry these markers.
+    if (t.indexOf("ad_id") < 0 && t.indexOf("explore_story") < 0) return t;
+    var j;
+    try { j = JSON.parse(t); } catch (e) { return t; }
+    var changed;
+    try { changed = filterObj(j); } catch (e) { return t; }
+    if (!changed) return t;
     removed++;
-    return true;
+    report("blocked", { count: removed });
+    try { return JSON.stringify(j); } catch (e) { return t; }
   }
 
-  // Hides without counting as an ad — used for Instagram's "open in the app"
-  // nagging, which is not an ad but must go.
-  function hideSoft(node) {
-    if (!node || node.dataset.igpromo === "1") return;
-    node.dataset.igpromo = "1";
-    node.style.display = "none";
+  function forgettable(url) {
+    return typeof url === "string" && /graphql|api\/v1/.test(url);
   }
 
-  /* -------------------------------------------------- app-promo removal */
+  // Patch XMLHttpRequest so any read of the body goes through the filter, no
+  // matter *when* Instagram reads it. We can't rely on listener ordering — its
+  // own load handler often runs before ours — so we intercept the accessors.
+  (function patchXhr() {
+    var P = window.XMLHttpRequest && window.XMLHttpRequest.prototype;
+    if (!P) return;
+    var rt = Object.getOwnPropertyDescriptor(P, "responseText");
+    var rp = Object.getOwnPropertyDescriptor(P, "response");
+    var oo = P.open, os = P.send;
+
+    P.open = function (m, u) {
+      try { this.__igU = typeof u === "string" ? u : String(u); } catch (e) { this.__igU = ""; }
+      return oo.apply(this, arguments);
+    };
+
+    // Filter once, the first time the body is read after it's complete.
+    function filtered(xhr) {
+      if (xhr.__igDone) return xhr.__igFT;
+      xhr.__igDone = true;
+      try {
+        var raw = rt.get.call(xhr);
+        xhr.__igFT = forgettable(xhr.__igU) ? filterText(raw) : raw;
+      } catch (e) { xhr.__igFT = undefined; }
+      return xhr.__igFT;
+    }
+
+    if (rt && rt.get) {
+      Object.defineProperty(P, "responseText", {
+        configurable: true, enumerable: true,
+        get: function () {
+          var t = rt.get.call(this);
+          if (this.readyState === 4 && typeof t === "string") {
+            var f = filtered(this);
+            if (typeof f === "string") return f;
+          }
+          return t;
+        }
+      });
+    }
+
+    if (rp && rp.get) {
+      Object.defineProperty(P, "response", {
+        configurable: true, enumerable: true,
+        get: function () {
+          var t = this.responseType;
+          if (this.readyState === 4 && (t === "" || t === "text")) {
+            var f = filtered(this);
+            if (typeof f === "string") return f;
+          }
+          if (this.readyState === 4 && t === "json") {
+            try {
+              var o = rp.get.call(this);
+              if (o && typeof o === "object" && forgettable(this.__igU)) {
+                if (this.__igFObj === undefined) {
+                  var j = JSON.parse(JSON.stringify(o));
+                  this.__igFObj = filterObj(j) ? j : o;
+                }
+                return this.__igFObj;
+              }
+              return o;
+            } catch (e) { /* fall through */ }
+          }
+          return rp.get.call(this);
+        }
+      });
+    }
+  })();
+
+  /* -------------------------------------------------- layer 2: app-promo removal */
   // Instagram nags web visitors to install/open its app ("Open in app",
   // "Get the app", the Play-Store banner...). The user is already in a client;
   // these links are dead weight and, worse, give the game away that this is a
@@ -114,6 +209,13 @@
     "continue in app": 1, "open in the app": 1, "try the app": 1,
     "use instagram lite": 1, "open instagram lite": 1, "get instagram lite": 1
   };
+
+  // Hides without counting as an ad. Idempotent.
+  function hideSoft(node) {
+    if (!node || node.dataset === undefined || node.dataset.igpromo === "1") return;
+    node.dataset.igpromo = "1";
+    node.style.display = "none";
+  }
 
   // The clickable box to remove for a promo label: the surrounding link/button,
   // else the label's parent if that parent is itself small (a bar, not the feed).
@@ -153,37 +255,11 @@
     }
   }
 
-  function sweep() {
-    scheduled = false;
-    if (!document.body) return;
-    var changed = false;
+  /* ------------------------------------------------------ layer 3: branding */
 
-    var articles = document.querySelectorAll("article");
-    for (var i = 0; i < articles.length; i++) {
-      var a = articles[i];
-      if (a.dataset.ighidden === "1") continue;
-      var hit = labelOf(a);
-      if (!hit) continue;
-      if (hit.kind === "paid" && cfg.hideSponsored) changed = hide(a) || changed;
-      else if (hit.kind === "filler" && cfg.hideSuggested) changed = hide(a) || changed;
-    }
-
-    hideTopBar();
-    hidePromos();
-    if (changed) report("blocked", { count: removed });
-  }
-
-  function schedule() {
-    if (scheduled) return;
-    scheduled = true;
-    setTimeout(sweep, 120);
-  }
-
-  /* ------------------------------------------------------- branding removal */
-
-  // Instagram's global top bar is a <header> (or role=banner) that is not part of
-  // a feed post. Post headers live inside <article>, so skipping those is enough
-  // to tell the two apart without depending on hashed class names.
+  // Instagram's global top bar is a <header> (or role=banner) that is not part
+  // of a feed post. Post headers live inside <article>, so skipping those is
+  // enough to tell the two apart without depending on hashed class names.
   function isGlobalHeader(el) {
     if (el.closest("article")) return false;
     var r = el.getBoundingClientRect();
@@ -206,6 +282,18 @@
       el.dataset.igbar = "1";
       el.style.display = "none";
     }
+  }
+
+  // Coalesce bursts of mutations into one pass.
+  var scheduled = false;
+  function schedule() {
+    if (scheduled) return;
+    scheduled = true;
+    setTimeout(function () {
+      scheduled = false;
+      hideTopBar();
+      hidePromos();
+    }, 200);
   }
 
   /* ------------------------------------------------------------- host bus */
@@ -245,22 +333,18 @@
 
     document.addEventListener("click", blockAppHandoff, true);
 
-    var observer = new MutationObserver(schedule);
+    var observer = new MutationObserver(function () { schedule(); });
     var start = function () {
       var root = document.body || document.documentElement;
-      // characterData matters: Instagram often mounts the post first and pours
-      // the "Ad" / "Sponsored" label in as text afterwards, which a childList-only
-      // observer would never see.
-      if (root) observer.observe(root, { childList: true, subtree: true, characterData: true });
+      if (root) observer.observe(root, { childList: true, subtree: true });
       schedule();
     };
     if (document.body) start();
     else document.addEventListener("DOMContentLoaded", start, { once: true });
 
-    // Instagram swaps the top bar in and out during client-side navigation, and
-    // lazily fills in post labels; a lazy poll re-runs the full sweep so a late
-    // "Ad" is caught even if no mutation announced it.
-    setInterval(schedule, 2000);
+    // The top bar and promo nags can be re-rendered at any time; a slow full
+    // pass keeps them gone without touching the feed.
+    setInterval(schedule, 2500);
   }
 
   boot();

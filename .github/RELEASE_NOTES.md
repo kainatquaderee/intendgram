@@ -1,23 +1,25 @@
-# Intendgram 0.1.2
+# Intendgram 0.1.3
 
 Instagram in a fast, ad-free Android shell.
 
-## What's new in 0.1.2
+## What's new in 0.1.3
 
-- **Every "Ad" post is now removed.** The first pass missed ads whose header has
-  no profile link and whose label sits deep in the markup. The filter now finds
-  the marker by where it sits (the thin header strip at the top of the post),
-  so those ads are caught too.
-- **No false positives.** A user whose handle is literally "ad", or a caption
-  that just reads "ad", is left alone — the marker is only removed when it is a
-  plain header label, not a link or a caption.
+- **Ads are now removed before they render.** Instagram's ads arrive inside the
+  same feed data as normal posts, so the old build hid the *rendered* ad post.
+  That hid the ad but also confused Instagram's scrolling feed — a hard fling
+  could leave the screen blank. The client now drops ad entries straight out of
+  the incoming feed/reels data, so an ad never enters the feed at all. No hiding,
+  no blank feed.
+- **Reels ads are gone too.** Ad units injected into Reels are stripped the same
+  way, at the data layer.
+- **No blank stretches.** Verified across repeated hard flings: the feed keeps
+  mounting posts all the way down.
 
 ## Everything else
 
 - **Ad & tracker blocking** — third-party ad/tracker hosts rejected before they
   load, plus Instagram's own telemetry paths.
-- **Feed-post filtering** — "Ad", "Sponsored", paid partnerships and
-  "Suggested for you" removed inside the feed.
+- **Feed-post filtering** — "Ad", "Sponsored" and "Suggested for you" removed.
 - **One clean header** — slim native bar (back / forward / refresh / home /
   menu) replaces Instagram's own.
 - **No app nags** — "Open in app" / "Get the app" / store deep links hidden and
@@ -29,7 +31,7 @@ Sign in on Instagram's own login page; the session stays in the app's WebView.
 ## Install
 
 ```sh
-adb install -r Intendgram-v0.1.2.apk
+adb install -r Intendgram-v0.1.3.apk
 ```
 
 Android 8.0 (SDK 26) or newer. One universal APK, ~10 MB, signed with APK
