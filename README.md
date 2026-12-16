@@ -59,20 +59,27 @@ at it through `local.properties` (`sdk.dir=…`).
 
 ### Signing
 
+A release keystore is already generated in this working copy: `release.jks`
+(RSA 4096, alias `intendgram`), with its passwords in the git-ignored
+`keystore.properties`. Keep both files — the same key must sign every future
+update or Android will refuse to install it over the previous one. Neither file
+is committed.
+
 Release builds refuse to package without a key, so a debug-signed artifact can
 never ship by accident. Provide one via `keystore.properties` (git-ignored):
 
 ```properties
-storeFile=/absolute/path/to/release.jks
+storeFile=release.jks
 storePassword=…
-keyAlias=…
+keyAlias=intendgram
 keyPassword=…
 ```
 
 …or via environment variables `INTENDGRAM_KEYSTORE_PATH`,
 `INTENDGRAM_KEYSTORE_PASSWORD`, `INTENDGRAM_KEY_ALIAS`,
 `INTENDGRAM_KEY_PASSWORD`. For a throwaway build only, pass
-`-PallowDebugSigning=true`.
+`-PallowDebugSigning=true`. Release artifacts are signed with APK Signature
+Scheme v2 and v3.
 
 ## How it works
 
