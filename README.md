@@ -27,7 +27,11 @@ Not affiliated with Instagram or Meta Platforms, Inc.
 |---|---|
 | Ad & tracker blocking | Blacklist of third-party ad/tracker hosts, served from the app. |
 | Sponsored-post removal | Sponsored/suggested posts stripped from the feed data before they render. |
-| Native header | Back, forward, refresh, home, menu — and a live progress bar. |
+| Native header | Back, forward, refresh, home, notifications, messages, menu — plus a live progress bar. |
+| Bottom navigation | Home, Explore, Reels, Create and Profile tabs; Instagram's web bar hidden. |
+| Multi-account | Isolated engine sessions per account — switch, add or remove. |
+| Settings hub | Searchable native Settings and activity screen opening real Instagram settings. |
+| Context menu | Long-press links/images to copy, open, share or save. |
 | Settings | Per-toggle blocking, chrome hiding, keep-screen-on, external links. |
 | Deep links | Opens Instagram links from anywhere; receives shared text. |
 | Clear data | One tap wipes cookies, cache and storage. |
@@ -39,7 +43,7 @@ Grab the APK from the [releases page](https://github.com/kainatquaderee/intendgr
 and install it, or:
 
 ```sh
-adb install -r Intendgram-v0.2.1.apk
+adb install -r Intendgram-v0.2.2.apk
 ```
 
 Android 8.0 (SDK 26) or newer. The APK is universal (~244 MB): the GeckoView

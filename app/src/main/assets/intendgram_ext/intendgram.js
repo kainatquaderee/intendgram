@@ -284,6 +284,43 @@
     }
   }
 
+  // Instagram's mobile web layout pins its own five-icon bottom bar to the
+  // viewport. The native shell now draws that bar, so the web one is redundant
+  // (and would stack above ours). It is found by its fixed ancestor of the
+  // /reels/ and /explore/ links that sits flush with the bottom, never by
+  // hashed class names.
+  function hideBottomNav() {
+    if (!cfg.hideChrome) {
+      var shown = document.querySelectorAll("[data-igbar='bottom']");
+      for (var s = 0; s < shown.length; s++) {
+        shown[s].style.display = "";
+        delete shown[s].dataset.igbar;
+      }
+      return;
+    }
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if (!vh) return;
+    var links = document.querySelectorAll('a[href="/reels/"], a[href="/explore/"]');
+    for (var i = 0; i < links.length; i++) {
+      var r = links[i].getBoundingClientRect();
+      if (r.bottom < vh - 160) continue;
+      var p = links[i];
+      for (var k = 0; k < 24 && p; k++) {
+        if (p.dataset && p.dataset.igbar === "bottom") break;
+        var cs = getComputedStyle(p);
+        if (cs.position === "fixed") {
+          var pr = p.getBoundingClientRect();
+          if (pr.height > 20 && pr.height < 120 && pr.bottom > vh - 12) {
+            p.dataset.igbar = "bottom";
+            p.style.display = "none";
+          }
+          break;
+        }
+        p = p.parentElement;
+      }
+    }
+  }
+
   // Coalesce bursts of mutations into one pass.
   var scheduled = false;
   function schedule() {
@@ -292,8 +329,113 @@
     setTimeout(function () {
       scheduled = false;
       hideTopBar();
+      hideBottomNav();
       hidePromos();
+      reportAccount();
     }, 200);
+  }
+
+  /* ------------------------------------------------------- account & clicks */
+
+  var lastAccountKey = "";
+
+  // Tells the host which profile this session is signed in as. Instagram's
+  // avatar in the nav carries alt="<username>'s profile picture".
+  function reportAccount() {
+    try {
+      var path = location.pathname || "";
+      var loggedOut = path.indexOf("/accounts/login") === 0 ||
+        path.indexOf("/accounts/emailsignup") === 0 ||
+        path.indexOf("/accounts/signup") === 0;
+      if (!loggedOut && document.querySelector('input[name="username"]') &&
+          document.querySelector('input[name="password"]') &&
+          !document.querySelector('img[alt$="profile picture"]')) {
+        loggedOut = true;
+      }
+      var username = "";
+      var avatar = "";
+      if (!loggedOut) {
+        var imgs = document.querySelectorAll('img[alt$="profile picture"], img[alt$="\'s profile picture"]');
+        for (var i = 0; i < imgs.length; i++) {
+          var alt = imgs[i].getAttribute("alt") || "";
+          var m = alt.match(/^(.+?)'s profile picture$/i);
+          if (m && m[1]) {
+            username = m[1];
+            avatar = imgs[i].currentSrc || imgs[i].src || "";
+            if (avatar) break;
+          }
+        }
+        if (!username) {
+          var links = document.querySelectorAll('a[href^="/"][href$="/"]');
+          for (var j = 0; j < links.length; j++) {
+            var href = links[j].getAttribute("href") || "";
+            if (href.length < 3 || links[j].closest("article")) continue;
+            var seg = href.slice(1, -1).split("/")[0];
+            if (seg && seg !== "explore" && seg !== "reels" && seg !== "direct" &&
+                seg !== "accounts" && seg !== "stories" && seg !== "search" &&
+                seg !== "notifications" && seg !== "your_activity") {
+              username = seg;
+              break;
+            }
+          }
+        }
+      }
+      var key = loggedOut ? "out" : (username + "|" + avatar);
+      if (key === lastAccountKey) return;
+      lastAccountKey = key;
+      report("account", { username: username, avatar: avatar, loggedOut: loggedOut });
+    } catch (e) { /* never let account detection break the page */ }
+  }
+
+  // Clicks the live settings row whose label matches, so the host's native
+  // settings hub opens Instagram's real subpage. Reports whether it matched.
+  function clickLabel(label) {
+    var want = String(label || "").trim().toLowerCase();
+    if (!want) return false;
+    var els = document.querySelectorAll("a, button, [role='button'], span, div");
+    var best = null;
+    var i, el, t;
+    for (i = 0; i < els.length; i++) {
+      el = els[i];
+      if (el.children.length) continue;
+      t = (el.textContent || "").trim().toLowerCase();
+      if (t === want && !el.closest("article")) { best = el; break; }
+    }
+    if (!best) {
+      for (i = 0; i < els.length; i++) {
+        el = els[i];
+        if (el.children.length > 2) continue;
+        t = (el.textContent || "").trim().toLowerCase();
+        if (t === want && !el.closest("article")) { best = el; break; }
+      }
+    }
+    if (!best) return false;
+    try { best.scrollIntoView({ block: "center" }); } catch (e) {}
+    var target = best.closest("a, button, [role='button']") || best;
+    try { target.click(); } catch (e) {
+      try { best.click(); } catch (e2) { return false; }
+    }
+    return true;
+  }
+
+  function openSetting(arg) {
+    var labels = (arg && arg.labels) || [];
+    var fallback = (arg && arg.fallback) || "";
+    var tries = 0;
+    function attempt() {
+      for (var i = 0; i < labels.length; i++) {
+        if (clickLabel(labels[i])) {
+          report("click", { ok: true, fallback: "" });
+          return;
+        }
+      }
+      tries++;
+      // The settings screen renders after document start; keep looking for
+      // the row for a few seconds before falling back to a direct route.
+      if (tries < 24) setTimeout(attempt, 250);
+      else report("click", { ok: false, fallback: fallback });
+    }
+    attempt();
   }
 
   /* ------------------------------------------------------------- host bus */
@@ -316,6 +458,7 @@
       if (!o || !o.cmd) return;
       if (o.cmd === "settings") applySettings(o.arg);
       else if (o.cmd === "sweep") schedule();
+      else if (o.cmd === "openSetting") openSetting(o.arg);
     },
     settings: applySettings,
     count: function () { return removed; }
@@ -330,6 +473,7 @@
     } catch (e) { /* defaults are fine */ }
 
     report("ready");
+    reportAccount();
 
     document.addEventListener("click", blockAppHandoff, true);
 

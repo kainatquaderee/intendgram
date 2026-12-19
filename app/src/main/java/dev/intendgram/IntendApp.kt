@@ -2,6 +2,7 @@ package dev.intendgram
 
 import android.app.Application
 import android.os.Build
+import dev.intendgram.data.AccountStore
 import dev.intendgram.data.SettingsStore
 import dev.intendgram.web.WebEngine
 import java.io.File
@@ -17,6 +18,9 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 class IntendApp : Application() {
 
     lateinit var settings: SettingsStore
+        private set
+
+    lateinit var accounts: AccountStore
         private set
 
     lateinit var runtime: GeckoRuntime
@@ -36,6 +40,7 @@ class IntendApp : Application() {
         if (!isMainProcess()) return
 
         settings = SettingsStore(this)
+        accounts = AccountStore(this)
 
         val runtimeSettings = GeckoRuntimeSettings.Builder()
             .consoleOutput(BuildConfig.DEBUG)
@@ -45,7 +50,7 @@ class IntendApp : Application() {
             .build()
         runtime = GeckoRuntime.create(this, runtimeSettings)
 
-        engine = WebEngine(this, runtime, settings)
+        engine = WebEngine(this, runtime, settings, accounts)
         engine.installExtension()
     }
 

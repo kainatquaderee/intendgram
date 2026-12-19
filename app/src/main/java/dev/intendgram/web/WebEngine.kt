@@ -2,11 +2,15 @@ package dev.intendgram.web
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import dev.intendgram.core.Urls
+import dev.intendgram.data.AccountStore
 import dev.intendgram.data.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +30,13 @@ import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 
+/** What was long-pressed on the page, for the native context sheet. */
+data class ContextTarget(
+    val link: String?,
+    val image: String?,
+    val label: String?,
+)
+
 /**
  * The single [GeckoView] the whole app is built around, plus everything that keeps
  * it honest: a URL/progress/nav state surface for the Compose chrome, the bundled
@@ -33,6 +44,10 @@ import org.mozilla.geckoview.WebExtension
  *
  * One instance lives as long as the process (see [dev.intendgram.IntendApp]); the
  * activity attaches [view] and never recreates it.
+ *
+ * Each account gets its own [GeckoSession] with its own storage partition
+ * (`contextId`), so cookies never cross accounts. Only the active session is
+ * attached to the view at any time.
  *
  * Everything the old WebView build injected as a document-start script now lives
  * in the bundled WebExtension under `assets/intendgram_ext/` — GeckoView has no
@@ -44,6 +59,7 @@ class WebEngine(
     private val context: Context,
     private val runtime: GeckoRuntime,
     private val settings: SettingsStore,
+    private val accounts: AccountStore,
 ) {
 
     private val main = Handler(Looper.getMainLooper())
@@ -58,6 +74,8 @@ class WebEngine(
     private val _adsHidden = MutableStateFlow(0)
     private val _pageReady = MutableStateFlow(false)
     private val _fullscreen = MutableStateFlow(false)
+    private val _contextTarget = MutableStateFlow<ContextTarget?>(null)
+    private val _activeAccount = MutableStateFlow(accounts.currentId)
 
     /** Tracked current address (updated on pushState too, not just full loads). */
     val url: StateFlow<String> = _url.asStateFlow()
@@ -77,11 +95,17 @@ class WebEngine(
     /** True while a page element is presented full-screen. */
     val fullscreen: StateFlow<Boolean> = _fullscreen.asStateFlow()
 
-    /** The page's port (opened by the extension's content script). */
-    private var pagePort: WebExtension.Port? = null
+    /** Set when the page reports a long-press worth a native sheet. */
+    val contextMenu: StateFlow<ContextTarget?> = _contextTarget.asStateFlow()
+
+    /** The id of the account whose session is attached to the view. */
+    val activeAccount: StateFlow<String> = _activeAccount.asStateFlow()
 
     /** The extension background page's port, used for blocking config/reports. */
     private var blockPort: WebExtension.Port? = null
+
+    /** The installed extension, kept so late-created account sessions can use it. */
+    private var extension: WebExtension? = null
 
     /** False until the bundled extension is installed and its scripts will run. */
     private var extensionReady = false
@@ -94,15 +118,66 @@ class WebEngine(
     private var settingsCache: String = json(settings.current)
     private var settingsSource = settings.current
 
-    internal val session: GeckoSession = GeckoSession(
-        GeckoSessionSettings.Builder()
-            .contextId(CONTEXT_ID)
-            .usePrivateMode(false)
-            .displayMode(GeckoSessionSettings.DISPLAY_MODE_MINIMAL_UI)
-            .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
-            .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
-            .build(),
-    )
+    /** Set by the Activity so GeckoView can open the system file picker. */
+    var filePicker: ((Intent) -> Unit)? = null
+
+    /** Set by the Activity so GeckoView can ask for runtime permissions. */
+    var permissionRequest: ((Array<String>) -> Unit)? = null
+
+    private var pendingFilePrompt: GeckoSession.PromptDelegate.FilePrompt? = null
+    private var pendingFileResult: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
+    private val pendingPermissionCallbacks = mutableListOf<GeckoSession.PermissionDelegate.Callback>()
+
+    /** A settings row to click once the settings page has reported ready. */
+    private var pendingSetting: Pair<List<String>, String>? = null
+
+    /** One browser session per account. */
+    private inner class Slot(val id: String) {
+        val session: GeckoSession = GeckoSession(
+            GeckoSessionSettings.Builder()
+                .contextId(if (id == AccountStore.DEFAULT_ID) CONTEXT_ID else "$CONTEXT_ID-$id")
+                .usePrivateMode(false)
+                .displayMode(GeckoSessionSettings.DISPLAY_MODE_MINIMAL_UI)
+                .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
+                .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+                .build(),
+        )
+        var pagePort: WebExtension.Port? = null
+        var url: String = Urls.HOME
+        var everLoaded = false
+        var canBack = false
+        var canForward = false
+    }
+
+    private val slots = HashMap<String, Slot>()
+    private var activeId: String = accounts.currentId
+    private var activeSlot: Slot? = null
+
+    /** The account currently attached to the view. */
+    private fun current(): Slot {
+        activeSlot?.let { if (it.id == activeId) return it }
+        val s = slotFor(activeId)
+        activeSlot = s
+        return s
+    }
+
+    private fun slotFor(id: String): Slot = slots.getOrPut(id) { createSlot(id) }
+
+    private fun createSlot(id: String): Slot {
+        val slot = Slot(id)
+        slot.session.setContentDelegate(EngineContent(slot))
+        slot.session.setProgressDelegate(EngineProgress(slot))
+        slot.session.setNavigationDelegate(EngineNavigation(slot))
+        slot.session.setPermissionDelegate(EnginePermissions(slot))
+        slot.session.setPromptDelegate(EnginePrompt())
+        slot.session.open(runtime)
+        extension?.let { registerSessionMessages(it, slot) }
+        return slot
+    }
+
+    private fun registerSessionMessages(ext: WebExtension, slot: Slot) {
+        slot.session.webExtensionController.setMessageDelegate(ext, SessionMessages(slot), NATIVE_APP)
+    }
 
     /**
      * The single GeckoView, created on first use with the *hosting Activity's*
@@ -122,20 +197,13 @@ class WebEngine(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setSession(this@WebEngine.session)
+            setSession(current().session)
         }
         _view = v
         return v
     }
 
     init {
-        session.setContentDelegate(EngineContent())
-        session.setProgressDelegate(EngineProgress())
-        session.setNavigationDelegate(EngineNavigation())
-        session.setPermissionDelegate(EnginePermissions())
-
-        session.open(runtime)
-
         scope.launch {
             settings.state.collect { s ->
                 if (s == settingsSource) return@collect
@@ -150,9 +218,10 @@ class WebEngine(
     // --------------------------------------------------------------- extension
 
     /**
-     * Installs the bundled WebExtension and wires the two ways it can reach us:
-     * the page's content script connects through this session's controller, while
-     * the extension's own background page connects through the extension itself.
+     * Installs the bundled WebExtension and wires the ways it can reach us:
+     * each session's content script connects through that session's controller,
+     * while the extension's own background page connects through the extension
+     * itself.
      *
      * Nothing is loaded until this resolves, so the page's very first document
      * already has the extension's scripts.
@@ -161,15 +230,16 @@ class WebEngine(
         runtime.webExtensionController.ensureBuiltIn(EXTENSION_URI, EXTENSION_ID).accept(
             { ext ->
                 if (ext == null) return@accept
-                // Both message-delegate setters are UI-thread-only and GeckoResult's
+                // Message-delegate setters are UI-thread-only and GeckoResult's
                 // callback thread is unspecified, so hop to the main thread explicitly.
                 main.post {
-                    session.webExtensionController.setMessageDelegate(ext, MessageDelegate(), NATIVE_APP)
-                    ext.setMessageDelegate(MessageDelegate(), NATIVE_APP)
+                    extension = ext
+                    ext.setMessageDelegate(ExtensionMessages(), NATIVE_APP)
                     extensionReady = true
+                    slots.values.forEach { registerSessionMessages(ext, it) }
                     val pending = pendingUrl
                     pendingUrl = null
-                    if (pending != null) session.loadUri(pending)
+                    if (pending != null) current().session.loadUri(pending)
                 }
             },
             { e -> Log.e(TAG, "extension register failed", e) },
@@ -184,51 +254,137 @@ class WebEngine(
                 pendingUrl = url
                 return@post
             }
-            session.loadUri(url)
+            current().session.loadUri(url)
         }
     }
 
     fun goHome() = load(settings.current.startPage)
 
     fun back() {
-        main.post { if (_canGoBack.value) session.goBack() }
+        main.post { if (_canGoBack.value) current().session.goBack() }
     }
 
     fun forward() {
-        main.post { if (_canGoForward.value) session.goForward() }
+        main.post { if (_canGoForward.value) current().session.goForward() }
     }
 
     fun reload() {
-        main.post { session.reload() }
+        main.post { current().session.reload() }
     }
 
     fun stop() {
-        main.post { session.stop() }
+        main.post { current().session.stop() }
     }
 
     /** Wipes cookies/cache/storage and returns to the start page. */
     fun clearData() {
         main.post {
             runtime.storageController.clearData(StorageController.ClearFlags.ALL)
-            session.purgeHistory()
+            slots.values.forEach { it.session.purgeHistory() }
             _adsHidden.value = 0
             _blocked.value = 0
-            session.loadUri(settings.current.startPage)
+            accounts.state.value.forEach { accounts.update(it.id, null, null, signedOut = true) }
+            current().session.loadUri(settings.current.startPage)
         }
+    }
+
+    // -------------------------------------------------------------- accounts
+
+    fun switchAccount(id: String) {
+        main.post { show(slotFor(id)) }
+    }
+
+    fun addAccount() {
+        main.post {
+            val id = "a" + System.currentTimeMillis().toString(36)
+            accounts.add(dev.intendgram.data.Account(id))
+            show(slotFor(id))
+        }
+    }
+
+    fun removeAccount(id: String) {
+        main.post {
+            if (accounts.state.value.size <= 1) return@post
+            val wasActive = id == activeId
+            val slot = slots.remove(id)
+            if (slot != null) {
+                if (activeSlot === slot) activeSlot = null
+                runCatching { slot.pagePort?.disconnect() }
+                runCatching { slot.session.close() }
+            }
+            accounts.remove(id)
+            if (wasActive) {
+                activeId = accounts.currentId
+                show(slotFor(activeId))
+            }
+        }
+    }
+
+    /** Moves the view to [next]: deactivates the old session, binds the new one. */
+    private fun show(next: Slot) {
+        val prev = activeSlot
+        if (prev === next) return
+        prev?.session?.setActive(false)
+        activeSlot = next
+        activeId = next.id
+        _activeAccount.value = next.id
+        accounts.setCurrent(next.id)
+        _view?.setSession(next.session)
+        next.session.setActive(true)
+        _url.value = next.url
+        _canGoBack.value = next.canBack
+        _canGoForward.value = next.canForward
+        _loading.value = false
+        _progress.value = 0
+        _pageReady.value = next.everLoaded
+        _fullscreen.value = false
+        _contextTarget.value = null
+        if (!next.everLoaded) next.session.loadUri(settings.current.startPage)
     }
 
     // -------------------------------------------------------------- page -> host
 
     /** Handles one JSON message from the page. Always on the main thread. */
-    private fun handle(json: String) {
+    private fun handle(json: String, slot: Slot) {
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return
         if (o.optInt("top", 1) != 1) return
-        when (o.optString("type")) {
+        val type = o.optString("type")
+        // Account identity is per-session, so record it even from a background
+        // session; everything else only matters for the visible one.
+        if (type == "account") {
+            accounts.update(
+                slot.id,
+                username = o.optString("username").takeIf { it.isNotBlank() },
+                avatar = o.optString("avatar").takeIf { it.isNotBlank() },
+                signedOut = o.optBoolean("loggedOut", false),
+            )
+            return
+        }
+        if (slot.id != activeId) return
+        when (type) {
             "ready" -> {
                 _pageReady.value = true
                 pushSettings()
+                pendingSetting?.let { (labels, fallback) ->
+                    pendingSetting = null
+                    sendOpenSetting(labels, fallback)
+                }
             }
             "blocked" -> _adsHidden.value = o.optInt("count", 0)
+            "click" -> {
+                if (!o.optBoolean("ok", true)) {
+                    val fallback = o.optString("fallback")
+                    if (fallback.isNotBlank()) {
+                        load(fallback)
+                    } else {
+                        android.widget.Toast.makeText(
+                            context.applicationContext,
+                            "Not available on Instagram web",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
             "log" -> if (DEBUGGABLE) Log.d(TAG, "page: " + o.optString("msg"))
             else -> Unit
         }
@@ -238,12 +394,13 @@ class WebEngine(
 
     private fun cmd(name: String, argJson: String = "null") {
         main.post {
-            val p = pagePort ?: return@post
+            val p = current().pagePort ?: return@post
+            val arg = runCatching { JSONObject(argJson) }.getOrNull() ?: JSONObject.NULL
             runCatching {
                 p.postMessage(
                     JSONObject().apply {
                         put("cmd", name)
-                        put("arg", JSONObject(argJson))
+                        put("arg", arg)
                     },
                 )
             }.onFailure { Log.w(TAG, "port post failed", it) }
@@ -277,25 +434,122 @@ class WebEngine(
         append('}')
     }
 
+    // ----------------------------------------------------------- share / save
+
+    fun dismissContextMenu() {
+        _contextTarget.value = null
+    }
+
+    fun shareCurrent() {
+        val u = _url.value
+        if (u.isNotBlank()) WebShare.shareText(context, u)
+    }
+
+    fun openInBrowser() {
+        val u = _url.value
+        if (Urls.isExternal(u) || u.startsWith("https://", true)) openExternal(u)
+    }
+
+    fun saveImage(url: String) = WebShare.saveImage(context, url)
+
+    fun shareImage(url: String) = WebShare.shareImage(context, url)
+
+    /**
+     * Asks the page to click one of Instagram's own settings rows, trying each
+     * candidate label in order. If none is found, loads [fallback] when given.
+     */
+    fun openSetting(labels: List<String>, fallback: String = "") {
+        main.post {
+            val path = current().url
+                .substringAfter("://", "")
+                .substringAfter('/', "")
+                .substringBefore('?')
+            val onSettings = path.startsWith("accounts/settings") ||
+                path.startsWith("accounts/edit") ||
+                path.startsWith("your_activity") ||
+                path.startsWith("saved")
+            if (onSettings) {
+                sendOpenSetting(labels, fallback)
+            } else {
+                // The settings rows only exist on Instagram's settings screen, so
+                // load it and click the real row as soon as it reports ready.
+                pendingSetting = labels to fallback
+                current().session.loadUri(SETTINGS_URL)
+            }
+        }
+    }
+
+    private fun sendOpenSetting(labels: List<String>, fallback: String) {
+        val arr = org.json.JSONArray()
+        labels.forEach { arr.put(it) }
+        val arg = JSONObject().apply {
+            put("labels", arr)
+            put("fallback", fallback)
+        }
+        cmd("openSetting", arg.toString())
+    }
+
     // ----------------------------------------------------------- lifecycle
 
     fun onHostStarted() {
-        main.post { session.setActive(true) }
+        main.post { current().session.setActive(true) }
     }
 
     fun onHostStopped() {
-        main.post { session.setActive(false) }
+        main.post { current().session.setActive(false) }
     }
 
     fun onHostDestroyed() {
+        filePicker = null
+        permissionRequest = null
         scope.cancel()
         main.post {
-            runCatching { pagePort?.disconnect() }
+            slots.values.forEach { slot ->
+                runCatching { slot.pagePort?.disconnect() }
+                runCatching { slot.session.close() }
+            }
+            slots.clear()
+            activeSlot = null
             runCatching { blockPort?.disconnect() }
-            pagePort = null
             blockPort = null
-            session.close()
         }
+    }
+
+    // ----------------------------------------------------------- file / perms
+
+    /** Called by the Activity when the system document picker returns. */
+    fun onFilePromptResult(ok: Boolean, data: Intent?) {
+        val prompt = pendingFilePrompt ?: return
+        val result = pendingFileResult ?: return
+        pendingFilePrompt = null
+        pendingFileResult = null
+        if (!ok || data == null) {
+            result.complete(prompt.dismiss())
+            return
+        }
+        val uris = ArrayList<Uri>()
+        val clip = data.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) clip.getItemAt(i)?.uri?.let(uris::add)
+        }
+        data.data?.let { if (uris.isEmpty()) uris.add(it) }
+        if (uris.isEmpty()) {
+            result.complete(prompt.dismiss())
+            return
+        }
+        for (u in uris) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        result.complete(prompt.confirm(context, uris.toTypedArray()))
+    }
+
+    /** Called by the Activity when a runtime permission request returns. */
+    fun onPermissionResult(granted: Boolean) {
+        val callbacks = pendingPermissionCallbacks.toList()
+        pendingPermissionCallbacks.clear()
+        callbacks.forEach { if (granted) it.grant() else it.reject() }
     }
 
     // ------------------------------------------------------------- internals
@@ -310,13 +564,13 @@ class WebEngine(
 
     /** Leave the page's full-screen element; the page is told via the browser. */
     fun closeFullscreen() {
-        main.post { runCatching { session.exitFullScreen() } }
+        main.post { runCatching { current().session.exitFullScreen() } }
     }
 
-    private inner class EngineContent : GeckoSession.ContentDelegate {
+    private inner class EngineContent(private val slot: Slot) : GeckoSession.ContentDelegate {
 
         override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
-            _fullscreen.value = fullScreen
+            if (slot.id == activeId) _fullscreen.value = fullScreen
         }
 
         override fun onFirstContentfulPaint(session: GeckoSession) {
@@ -325,28 +579,54 @@ class WebEngine(
 
         override fun onCrash(session: GeckoSession) {
             Log.w(TAG, "content crashed")
-            _loading.value = false
+            if (slot.id == activeId) _loading.value = false
         }
 
         override fun onKill(session: GeckoSession) {
             Log.w(TAG, "content killed")
         }
+
+        override fun onContextMenu(
+            session: GeckoSession,
+            x: Int,
+            y: Int,
+            element: GeckoSession.ContentDelegate.ContextElement,
+        ) {
+            if (slot.id != activeId) return
+            val link = element.linkUri
+            val image = if (element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE) {
+                element.srcUri
+            } else {
+                null
+            }
+            if (link.isNullOrBlank() && image.isNullOrBlank()) return
+            _contextTarget.value = ContextTarget(
+                link = link?.takeIf { it.isNotBlank() },
+                image = image?.takeIf { it.isNotBlank() },
+                label = element.linkText ?: element.altText ?: element.title,
+            )
+        }
     }
 
-    private inner class EngineProgress : GeckoSession.ProgressDelegate {
+    private inner class EngineProgress(private val slot: Slot) : GeckoSession.ProgressDelegate {
 
         override fun onPageStart(session: GeckoSession, url: String) {
+            slot.url = url
+            slot.everLoaded = true
+            if (slot.id != activeId) return
             _url.value = url
             _loading.value = true
             _pageReady.value = false
         }
 
         override fun onPageStop(session: GeckoSession, success: Boolean) {
+            if (slot.id != activeId) return
             _loading.value = false
             if (success) _progress.value = 100
         }
 
         override fun onProgressChange(session: GeckoSession, progress: Int) {
+            if (slot.id != activeId) return
             _progress.value = progress
             _loading.value = progress < 100
         }
@@ -354,7 +634,7 @@ class WebEngine(
         override fun onSessionStateChange(session: GeckoSession, state: GeckoSession.SessionState) {}
     }
 
-    private inner class EngineNavigation : GeckoSession.NavigationDelegate {
+    private inner class EngineNavigation(private val slot: Slot) : GeckoSession.NavigationDelegate {
 
         override fun onLocationChange(
             session: GeckoSession,
@@ -362,15 +642,18 @@ class WebEngine(
             perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
             hasUserGesture: Boolean,
         ) {
-            _url.value = url.orEmpty()
+            slot.url = url.orEmpty()
+            if (slot.id == activeId) _url.value = slot.url
         }
 
         override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
-            _canGoBack.value = canGoBack
+            slot.canBack = canGoBack
+            if (slot.id == activeId) _canGoBack.value = canGoBack
         }
 
         override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
-            _canGoForward.value = canGoForward
+            slot.canForward = canGoForward
+            if (slot.id == activeId) _canGoForward.value = canGoForward
         }
 
         override fun onLoadRequest(
@@ -428,47 +711,186 @@ class WebEngine(
         }
     }
 
-    private inner class EnginePermissions : GeckoSession.PermissionDelegate {
+    private inner class EnginePrompt : GeckoSession.PromptDelegate {
+
+        override fun onFilePrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.FilePrompt,
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? {
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            val picker = filePicker
+            if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.FOLDER || picker == null) {
+                result.complete(prompt.dismiss())
+                return result
+            }
+            main.post {
+                if (pendingFilePrompt != null) {
+                    result.complete(prompt.dismiss())
+                    return@post
+                }
+                pendingFilePrompt = prompt
+                pendingFileResult = result
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    val types: Array<out String> = prompt.mimeTypes ?: emptyArray()
+                    type = if (types.size == 1) types[0] else "*/*"
+                    if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types)
+                    if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                }
+                runCatching { picker(intent) }.onFailure {
+                    pendingFilePrompt = null
+                    pendingFileResult = null
+                    result.complete(prompt.dismiss())
+                }
+            }
+            return result
+        }
+    }
+
+    private inner class EnginePermissions(private val slot: Slot) : GeckoSession.PermissionDelegate {
 
         override fun onContentPermissionRequest(
             session: GeckoSession,
             perm: GeckoSession.PermissionDelegate.ContentPermission,
         ): GeckoResult<Int> {
-            // Autoplay is what keeps the feed alive; everything else prompts.
-            return when (perm.permission) {
+            // Autoplay is what keeps the feed alive; persistent storage keeps the
+            // login session; we have no UI for geolocation/notifications, so deny.
+            val value = when (perm.permission) {
                 GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
                 GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
-                -> GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
-                else -> GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT)
+                GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE,
+                -> GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                else -> GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+            }
+            return GeckoResult.fromValue(value)
+        }
+
+        override fun onAndroidPermissionsRequest(
+            session: GeckoSession,
+            permissions: Array<out String>?,
+            callback: GeckoSession.PermissionDelegate.Callback,
+        ) {
+            main.post {
+                val missing = permissions.orEmpty().filter {
+                    ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+                }
+                if (missing.isEmpty()) {
+                    callback.grant()
+                    return@post
+                }
+                val request = permissionRequest
+                if (request == null) {
+                    callback.reject()
+                    return@post
+                }
+                pendingPermissionCallbacks.add(callback)
+                runCatching { request(missing.toTypedArray()) }.onFailure {
+                    pendingPermissionCallbacks.remove(callback)
+                    callback.reject()
+                }
+            }
+        }
+
+        override fun onMediaPermissionRequest(
+            session: GeckoSession,
+            uri: String,
+            video: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+            audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+            callback: GeckoSession.PermissionDelegate.MediaCallback,
+        ) {
+            // Camera/mic prompts come from the page; ask Android for the matching
+            // runtime permissions rather than granting silently.
+            val needed = ArrayList<String>()
+            if (!video.isNullOrEmpty()) needed.add(android.Manifest.permission.CAMERA)
+            if (!audio.isNullOrEmpty()) needed.add(android.Manifest.permission.RECORD_AUDIO)
+            main.post {
+                val missing = needed.filter {
+                    ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+                }
+                if (missing.isEmpty()) {
+                    grantMedia(video, audio, callback)
+                    return@post
+                }
+                val request = permissionRequest
+                if (request == null) {
+                    callback.reject()
+                    return@post
+                }
+                val proxy = object : GeckoSession.PermissionDelegate.Callback {
+                    override fun grant() = grantMedia(video, audio, callback)
+                    override fun reject() = callback.reject()
+                }
+                pendingPermissionCallbacks.add(proxy)
+                runCatching { request(missing.toTypedArray()) }.onFailure {
+                    pendingPermissionCallbacks.remove(proxy)
+                    callback.reject()
+                }
             }
         }
     }
 
+    private fun grantMedia(
+        video: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+        audio: Array<out GeckoSession.PermissionDelegate.MediaSource>?,
+        callback: GeckoSession.PermissionDelegate.MediaCallback,
+    ) {
+        val videoId = video?.firstOrNull()?.id
+        val audioId = audio?.firstOrNull()?.id
+        runCatching {
+            callback.grant(videoId, audioId)
+        }.onFailure { callback.reject() }
+    }
+
     /**
-     * One delegate for both ports. The page's content-script port carries the
-     * page's reports; the background page's port carries blocking counts. Which
-     * one it is comes from the sender's environment.
+     * Extension-level delegate: the background page's port. Page content-script
+     * ports arrive on the per-session delegates below.
      */
-    private inner class MessageDelegate : WebExtension.MessageDelegate {
+    private inner class ExtensionMessages : WebExtension.MessageDelegate {
+
+        override fun onConnect(port: WebExtension.Port) {
+            if (port.sender.environmentType != WebExtension.MessageSender.ENV_TYPE_EXTENSION) return
+            main.post {
+                attachBlockPort(port)
+            }
+        }
+    }
+
+    /** Session-level delegate: one per account, so ports know their slot. */
+    private inner class SessionMessages(private val slot: Slot) : WebExtension.MessageDelegate {
 
         override fun onConnect(port: WebExtension.Port) {
             val fromExtension =
                 port.sender.environmentType == WebExtension.MessageSender.ENV_TYPE_EXTENSION
             main.post {
                 if (fromExtension) {
-                    blockPort = port
-                    port.setDelegate(PortDelegate())
-                    pushBlockingConfig()
+                    attachBlockPort(port)
                 } else {
-                    pagePort = port
-                    port.setDelegate(PortDelegate())
-                    pushSettings()
+                    slot.pagePort?.let { runCatching { it.disconnect() } }
+                    slot.pagePort = port
+                    port.setDelegate(PortDelegate(slot))
+                    runCatching {
+                        port.postMessage(
+                            JSONObject().apply {
+                                put("cmd", "settings")
+                                put("arg", JSONObject(settingsCache))
+                            },
+                        )
+                    }
                 }
             }
         }
     }
 
-    private inner class PortDelegate : WebExtension.PortDelegate {
+    private fun attachBlockPort(port: WebExtension.Port) {
+        runCatching { blockPort?.disconnect() }
+        blockPort = port
+        port.setDelegate(PortDelegate(null))
+        pushBlockingConfig()
+    }
+
+    private inner class PortDelegate(private val slot: Slot?) : WebExtension.PortDelegate {
 
         override fun onPortMessage(message: Any, p: WebExtension.Port) {
             val obj = when (message) {
@@ -477,20 +899,23 @@ class WebEngine(
                 else -> null
             } ?: return
             main.post {
-                when (p) {
-                    blockPort -> if (obj.optString("type") == "blocked") {
+                if (slot == null) {
+                    if (obj.optString("type") == "blocked") {
                         _blocked.value = obj.optInt("count", 0)
                     }
-                    pagePort -> handle(obj.optString("payload"))
-                    else -> Unit
+                } else if (p == slot.pagePort) {
+                    handle(obj.optString("payload"), slot)
                 }
             }
         }
 
         override fun onDisconnect(p: WebExtension.Port) {
             main.post {
-                if (pagePort === p) pagePort = null
-                if (blockPort === p) blockPort = null
+                if (slot == null) {
+                    if (blockPort === p) blockPort = null
+                } else if (slot.pagePort === p) {
+                    slot.pagePort = null
+                }
             }
         }
     }
@@ -504,10 +929,11 @@ class WebEngine(
         const val NATIVE_APP = "intendgram"
 
         private const val CONTEXT_ID = "intendgram"
+        private const val SETTINGS_URL = "https://www.instagram.com/accounts/settings/"
 
         /** Bundled extension: a `resource://android/assets/…` directory. */
         private const val EXTENSION_URI = "resource://android/assets/intendgram_ext/"
-        private const val EXTENSION_ID = "intendgram@dev.intendgram"
+        private const val EXTENSION_ID = "intendgram@local"
 
         private val NON_WEB_SCHEMES = setOf(
             "mailto", "tel", "sms", "smsto", "whatsapp", "tg",

@@ -6,6 +6,7 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
 import dev.intendgram.core.Urls
 import dev.intendgram.ui.IntendgramRoot
@@ -16,9 +17,26 @@ class MainActivity : ComponentActivity() {
 
     private val app: IntendApp get() = application as IntendApp
 
+    /** System document picker for file inputs on the page (photos, videos, etc.). */
+    private val fileLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        app.engine.onFilePromptResult(result.resultCode == RESULT_OK, result.data)
+    }
+
+    /** Runtime permission prompts requested by the page (camera, microphone). */
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        app.engine.onPermissionResult(result.isNotEmpty() && result.values.all { it })
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
+        app.engine.filePicker = { intent -> fileLauncher.launch(intent) }
+        app.engine.permissionRequest = { perms -> permissionLauncher.launch(perms) }
 
         // A deep link already on screen (e.g. a recreate) wins; otherwise load it,
         // otherwise the start page.
@@ -34,6 +52,7 @@ class MainActivity : ComponentActivity() {
                 IntendgramRoot(
                     engine = app.engine,
                     settings = app.settings,
+                    accounts = app.accounts,
                 )
             }
         }

@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -24,9 +26,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -44,6 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,12 +64,15 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.intendgram.core.Urls
+import dev.intendgram.data.AccountStore
 import dev.intendgram.data.SettingsStore
+import dev.intendgram.ui.activities.SettingsActivityScreen
 import dev.intendgram.ui.settings.SettingsScreen
+import dev.intendgram.web.WebShare
 import dev.intendgram.ui.theme.IGPalette
 import dev.intendgram.web.WebEngine
 
-private enum class Screen { Settings, About }
+private enum class Screen { Settings, Activity, About }
 
 /**
  * The whole native shell: one slim header, the web engine view, and two native
@@ -69,8 +83,14 @@ private enum class Screen { Settings, About }
 fun IntendgramRoot(
     engine: WebEngine,
     settings: SettingsStore,
+    accounts: AccountStore,
 ) {
     val app by settings.state.collectAsStateWithLifecycle()
+    val accountList by accounts.state.collectAsStateWithLifecycle()
+    val activeAccount by engine.activeAccount.collectAsStateWithLifecycle()
+    val contextMenu by engine.contextMenu.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val url by engine.url.collectAsStateWithLifecycle()
     val progress by engine.progress.collectAsStateWithLifecycle()
     val loading by engine.loading.collectAsStateWithLifecycle()
@@ -82,46 +102,79 @@ fun IntendgramRoot(
     val fullscreen by engine.fullscreen.collectAsStateWithLifecycle()
 
     var screen by rememberSaveable { mutableStateOf<Screen?>(null) }
+    var showAccounts by remember { mutableStateOf(false) }
     var everReady by remember { mutableStateOf(false) }
     if (pageReady) everReady = true
 
     val activity = LocalActivity.current
+    val activeUsername = accountList.firstOrNull { it.id == activeAccount }?.username
+    val activeTab = tabFor(url, activeUsername)
 
     // Fullscreen hides the bars; leaving it brings them back until the OS restores us.
     FullscreenSystemBars(active = fullscreen)
 
     BackHandler(enabled = fullscreen) { engine.closeFullscreen() }
-    BackHandler(enabled = !fullscreen && screen != null) { screen = null }
-    BackHandler(enabled = !fullscreen && screen == null) {
+    BackHandler(enabled = !fullscreen && contextMenu != null) { engine.dismissContextMenu() }
+    BackHandler(enabled = !fullscreen && contextMenu == null && showAccounts) { showAccounts = false }
+    BackHandler(enabled = !fullscreen && contextMenu == null && !showAccounts && screen != null) { screen = null }
+    BackHandler(enabled = !fullscreen && contextMenu == null && !showAccounts && screen == null) {
         if (canBack) engine.back() else activity?.finish()
     }
     // First run: the disclaimer must be acknowledged, so swallow back until it is.
     BackHandler(enabled = !app.disclaimerAccepted) { /* must be acknowledged */ }
 
     Box(Modifier.fillMaxSize().background(IGPalette.Canvas)) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.systemBars),
-        ) {
-            if (!fullscreen) {
-                TopBar(
-                    url = url,
-                    loading = loading,
-                    progress = progress,
-                    canBack = canBack,
-                    canForward = canForward,
-                    onBack = engine::back,
-                    onForward = engine::forward,
-                    onRefresh = engine::reload,
-                    onHome = engine::goHome,
-                    onSettings = { screen = Screen.Settings },
-                    onAbout = { screen = Screen.About },
-                )
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .windowInsetsPadding(
+                        WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                    ),
+            ) {
+                if (!fullscreen) {
+                    TopBar(
+                        url = url,
+                        loading = loading,
+                        progress = progress,
+                        canBack = canBack,
+                        canForward = canForward,
+                        onBack = engine::back,
+                        onForward = engine::forward,
+                        onRefresh = engine::reload,
+                        onHome = engine::goHome,
+                        onSettings = { screen = Screen.Settings },
+                        onActivity = { screen = Screen.Activity },
+                        onNotifications = { engine.load("https://www.instagram.com/accounts/activity/") },
+                        onMessages = { engine.load("https://www.instagram.com/direct/inbox/") },
+                        onAccounts = { showAccounts = true },
+                        onSharePage = engine::shareCurrent,
+                        onOpenInBrowser = engine::openInBrowser,
+                        onAbout = { screen = Screen.About },
+                    )
+                }
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    AndroidView(factory = { engine.view(it) }, modifier = Modifier.fillMaxSize())
+                    if (!everReady) Splash()
+                }
             }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                AndroidView(factory = { engine.view(it) }, modifier = Modifier.fillMaxSize())
-                if (!everReady) Splash()
+            if (!fullscreen) {
+                BottomNavBar(
+                    active = activeTab,
+                    onCreate = { engine.load("https://www.instagram.com/create/select/") },
+                    onSelect = { tab ->
+                        when (tab) {
+                            Tab.Home -> engine.load(Urls.HOME)
+                            Tab.Explore -> engine.load("https://www.instagram.com/explore/")
+                            Tab.Reels -> engine.load("https://www.instagram.com/reels/")
+                            Tab.Create -> engine.load("https://www.instagram.com/create/select/")
+                            Tab.Profile ->
+                                activeUsername?.let { engine.load("https://www.instagram.com/$it/") }
+                                    ?: engine.load(Urls.HOME)
+                        }
+                    },
+                )
             }
         }
 
@@ -135,10 +188,75 @@ fun IntendgramRoot(
                     onAbout = { screen = Screen.About },
                 )
             }
+            Screen.Activity -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(IGPalette.Canvas)
+                    .windowInsetsPadding(WindowInsets.systemBars),
+            ) {
+                SettingsActivityScreen(
+                    onBack = { screen = null },
+                    onOpen = { labels, fallback ->
+                        screen = null
+                        engine.openSetting(labels, fallback)
+                    },
+                )
+            }
             Screen.About -> NativeScreen("About", onClose = { screen = null }) {
                 AboutScreen()
             }
             null -> Unit
+        }
+
+        if (showAccounts) {
+            AccountSwitcherSheet(
+                accounts = accountList,
+                activeId = activeAccount,
+                onSwitch = {
+                    showAccounts = false
+                    engine.switchAccount(it)
+                },
+                onAdd = {
+                    showAccounts = false
+                    engine.addAccount()
+                },
+                onRemove = { engine.removeAccount(it) },
+                onMetaSettings = {
+                    showAccounts = false
+                    engine.openSetting(
+                        listOf("Meta Account"),
+                        "https://accountscenter.instagram.com/",
+                    )
+                },
+                onDismiss = { showAccounts = false },
+            )
+        }
+
+        contextMenu?.let { target ->
+            ContextMenuSheet(
+                target = target,
+                onCopy = { text ->
+                    clipboard.setText(AnnotatedString(text))
+                    engine.dismissContextMenu()
+                },
+                onOpen = { link ->
+                    engine.dismissContextMenu()
+                    engine.load(link)
+                },
+                onShare = { link ->
+                    engine.dismissContextMenu()
+                    WebShare.shareText(context, link)
+                },
+                onSaveImage = { url ->
+                    engine.dismissContextMenu()
+                    engine.saveImage(url)
+                },
+                onShareImage = { url ->
+                    engine.dismissContextMenu()
+                    engine.shareImage(url)
+                },
+                onDismiss = engine::dismissContextMenu,
+            )
         }
 
         // First run, data-less: everything else is built and loading behind this,
@@ -168,6 +286,12 @@ private fun TopBar(
     onRefresh: () -> Unit,
     onHome: () -> Unit,
     onSettings: () -> Unit,
+    onActivity: () -> Unit,
+    onNotifications: () -> Unit,
+    onMessages: () -> Unit,
+    onAccounts: () -> Unit,
+    onSharePage: () -> Unit,
+    onOpenInBrowser: () -> Unit,
     onAbout: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -203,6 +327,9 @@ private fun TopBar(
                 Spacer(Modifier.weight(1f))
             }
 
+            BarIcon(Icons.Outlined.FavoriteBorder, "Notifications", enabled = true, onClick = onNotifications)
+            BarIcon(Icons.AutoMirrored.Outlined.Send, "Messages", enabled = true, onClick = onMessages)
+
             Box {
                 BarIcon(Icons.Rounded.MoreVert, "Menu", enabled = true, onClick = { menu = true })
                 DropdownMenu(
@@ -219,8 +346,20 @@ private fun TopBar(
                     MenuItem(Icons.Rounded.Home, "Home", enabled = true) {
                         menu = false; onHome()
                     }
-                    MenuItem(Icons.Rounded.Settings, "Settings", enabled = true) {
+                    MenuItem(Icons.Rounded.AccountCircle, "Switch account", enabled = true) {
+                        menu = false; onAccounts()
+                    }
+                    MenuItem(Icons.Rounded.Tune, "Settings and activity", enabled = true) {
+                        menu = false; onActivity()
+                    }
+                    MenuItem(Icons.Rounded.Settings, "Intendgram settings", enabled = true) {
                         menu = false; onSettings()
+                    }
+                    MenuItem(Icons.Rounded.Share, "Share page", enabled = true) {
+                        menu = false; onSharePage()
+                    }
+                    MenuItem(Icons.Rounded.OpenInBrowser, "Open in browser", enabled = true) {
+                        menu = false; onOpenInBrowser()
                     }
                     MenuItem(Icons.Rounded.Info, "About", enabled = true) {
                         menu = false; onAbout()
@@ -308,6 +447,24 @@ private fun NativeScreen(title: String, onClose: () -> Unit, content: @Composabl
     ) {
         IGScreenHeader(title, onClose)
         content()
+    }
+}
+
+/** Which bottom-bar tab the current URL belongs to, or null for a detail page. */
+private fun tabFor(url: String, username: String?): Tab? {
+    val path = url.substringAfter("://", "")
+        .substringAfter('/', "")
+        .substringBefore('?')
+        .substringBefore('#')
+        .trim('/')
+        .lowercase()
+    if (path.isEmpty() || path == "feed" || path == "feed/") return Tab.Home
+    val first = path.substringBefore('/')
+    return when (first) {
+        "explore", "search" -> Tab.Explore
+        "reels", "reel" -> Tab.Reels
+        "create" -> Tab.Create
+        else -> if (!username.isNullOrBlank() && first == username.lowercase()) Tab.Profile else null
     }
 }
 

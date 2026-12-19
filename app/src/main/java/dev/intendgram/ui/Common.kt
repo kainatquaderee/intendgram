@@ -1,5 +1,7 @@
 package dev.intendgram.ui
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,23 +15,41 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.intendgram.ui.theme.IGPalette
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** A titled section: uppercase label, a card, an optional footer caption. */
 @Composable
@@ -171,7 +191,7 @@ fun IGPill(text: String, tint: Color = IGPalette.Accent) {
 }
 
 @Composable
-fun IGScreenHeader(title: String, onClose: () -> Unit) {
+fun IGScreenHeader(title: String, onClose: () -> Unit, back: Boolean = false) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -182,14 +202,87 @@ fun IGScreenHeader(title: String, onClose: () -> Unit) {
     ) {
         IconButtonBox(onClick = onClose) {
             Icon(
-                androidx.compose.material.icons.Icons.Rounded.Close,
-                contentDescription = "Close",
+                if (back) Icons.AutoMirrored.Rounded.ArrowBack else Icons.Rounded.Close,
+                contentDescription = if (back) "Back" else "Close",
                 tint = IGPalette.Text,
                 modifier = Modifier.size(22.dp),
             )
         }
         Text(title, style = MaterialTheme.typography.titleLarge, color = IGPalette.Text)
     }
+}
+
+/** Circular profile picture loaded from Instagram's CDN, with a graceful fallback. */
+@Composable
+fun AccountAvatar(url: String?, name: String?, size: Dp = 44.dp) {
+    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url) {
+        bitmap = if (url.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8_000
+                        readTimeout = 12_000
+                        setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Android 14; Mobile; rv:153.0) Gecko/153.0 Firefox/153.0",
+                        )
+                        setRequestProperty("Referer", "https://www.instagram.com/")
+                    }
+                    try {
+                        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrNull()?.asImageBitmap()
+            }
+        }
+    }
+    val shape = CircleShape
+    Box(
+        Modifier.size(size).clip(shape).background(IGPalette.Raised),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(size),
+            )
+        } else if (!name.isNullOrBlank()) {
+            Text(
+                name.take(1).uppercase(),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (size.value * 0.4f).sp,
+                ),
+                color = IGPalette.Text,
+            )
+        } else {
+            Icon(
+                Icons.Rounded.Person,
+                contentDescription = name,
+                tint = IGPalette.Muted,
+                modifier = Modifier.size(size * 0.55f),
+            )
+        }
+    }
+}
+
+/** The little drag handle at the top of a bottom sheet. */
+@Composable
+fun IGSheetHandle() {
+    Box(
+        Modifier
+            .padding(top = 10.dp, bottom = 8.dp)
+            .size(width = 42.dp, height = 4.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(IGPalette.Dim),
+    )
 }
 
 @Composable

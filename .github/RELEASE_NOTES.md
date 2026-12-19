@@ -1,8 +1,27 @@
-# Intendgram 0.2.1
+# Intendgram 0.2.2
 
 Instagram in a fast, ad-free Android shell.
 
-## What's new in 0.2.1
+## What's new in 0.2.2
+
+- **Native bottom navigation** — Home, Explore, Reels, Create and Profile tabs
+  in a fixed bottom bar. Instagram's own web bottom bar is hidden so the two
+  never stack.
+- **Messages and Notifications in the header** — the heart opens Activity and
+  the paper-plane opens Direct messages, straight from the top bar.
+- **Account switching** — multiple signed-in accounts, each in its own isolated
+  engine session. Switch, add, or remove from the account sheet; an account's
+  session state never leaks into another.
+- **Native Settings and activity hub** — a searchable native screen mirroring
+  Instagram's settings categories; rows open the real Instagram setting page.
+- **Long-press context menu** — copy/open/share/save links and images from the
+  page with a native sheet, plus native share and save-to-gallery.
+- **File uploads & permissions** — the create flow's file picker, camera and
+  microphone prompts are wired to Android's picker and runtime permissions.
+- **System-bar insets fixed** — native screens (settings hub, about, sheets)
+  no longer draw under the status bar.
+
+## 0.2.1
 
 - **Sign-in captcha works in-app again.** Instagram's reCAPTCHA widget renders
   inside GeckoView instead of being bounced to the external browser. Subframes
@@ -47,7 +66,7 @@ browser store.
 ## Install
 
 ```sh
-adb install -r Intendgram-v0.2.1.apk
+adb install -r Intendgram-v0.2.2.apk
 ```
 
 Android 8.0 (SDK 26) or newer. One universal APK — every architecture, ~244 MB,
