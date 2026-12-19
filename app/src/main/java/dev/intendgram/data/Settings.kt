@@ -21,8 +21,8 @@ data class AppSettings(
     val hideInstagramChrome: Boolean = true,
     /** Keep the screen awake while the app is in the foreground. */
     val keepScreenOn: Boolean = false,
-    /** Open off-Instagram links in the system browser instead of in-app. */
-    val openExternalLinks: Boolean = true,
+    /** Open off-Instagram links in the system browser instead of the in-app browser. */
+    val openExternalLinks: Boolean = false,
     /** Page loaded on a cold start with no deep link. */
     val startPage: String = Urls.HOME,
     /** Set once the first-run disclaimer has been acknowledged. Fresh installs read `false`. */
@@ -55,7 +55,7 @@ class SettingsStore(context: Context) {
         hideSuggested = prefs.getBoolean(K_HIDE_SUGGESTED, true),
         hideInstagramChrome = prefs.getBoolean(K_HIDE_CHROME, true),
         keepScreenOn = prefs.getBoolean(K_KEEP_SCREEN_ON, false),
-        openExternalLinks = prefs.getBoolean(K_OPEN_EXTERNAL, true),
+        openExternalLinks = prefs.getBoolean(K_OPEN_EXTERNAL, false),
         startPage = prefs.getString(K_START_PAGE, Urls.HOME)?.takeIf { it.isNotBlank() } ?: Urls.HOME,
         disclaimerAccepted = prefs.getBoolean(K_DISCLAIMER, false),
     )

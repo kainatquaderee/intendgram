@@ -30,6 +30,7 @@ fun SettingsScreen(
     settings: SettingsStore,
     blocked: Int,
     adsHidden: Int,
+    onClearCache: () -> Unit,
     onClearData: () -> Unit,
     onAbout: () -> Unit,
 ) {
@@ -86,14 +87,14 @@ fun SettingsScreen(
             IGRowDivider()
             IGSwitchRow(
                 title = "Keep screen on",
-                subtitle = "Never dim while the app is open",
+                subtitle = "Never dim while the app is open (always on while video plays)",
                 checked = s.keepScreenOn,
                 onChange = { v -> update { it.copy(keepScreenOn = v) } },
             )
             IGRowDivider()
             IGSwitchRow(
-                title = "Open links externally",
-                subtitle = "Send non-Instagram links to your browser",
+                title = "Open links in system browser",
+                subtitle = "Off = Instagram-style in-app browser",
                 checked = s.openExternalLinks,
                 onChange = { v -> update { it.copy(openExternalLinks = v) } },
             )
@@ -101,8 +102,13 @@ fun SettingsScreen(
 
         IGGroup(
             title = "Data",
-            footer = "Clearing data signs you out of Instagram in this app.",
+            footer = "Clear cache frees disk space and keeps you signed in. Clearing data signs you out.",
         ) {
+            IGAction(
+                title = "Clear cache",
+                onClick = onClearCache,
+            )
+            IGRowDivider()
             IGAction(
                 title = "Clear Instagram data",
                 tint = IGPalette.Accent,

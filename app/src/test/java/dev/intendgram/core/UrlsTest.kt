@@ -68,6 +68,33 @@ class UrlsTest {
     }
 
     @Test
+    fun mediaViewersAreImmersive() {
+        assertTrue(Urls.isImmersive("https://www.instagram.com/p/abc/"))
+        assertTrue(Urls.isImmersive("https://www.instagram.com/reel/DhGXQ-kS4iV/"))
+        assertTrue(Urls.isImmersive("https://www.instagram.com/reels/DhGXQ-kS4iV/"))
+        assertTrue(Urls.isImmersive("https://www.instagram.com/natgeotravel/p/abc/"))
+        assertTrue(Urls.isImmersive("https://www.instagram.com/natgeotravel/reel/DhGXQ-kS4iV/"))
+        assertTrue(Urls.isImmersive("https://www.instagram.com/stories/natgeo/12345/"))
+        assertFalse(Urls.isImmersive("https://www.instagram.com/"))
+        assertFalse(Urls.isImmersive("https://www.instagram.com/natgeotravel/"))
+        assertFalse(Urls.isImmersive("https://www.instagram.com/reels/"))
+        assertFalse(Urls.isImmersive("https://www.instagram.com/explore/"))
+        assertFalse(Urls.isImmersive("not a url"))
+    }
+
+    @Test
+    fun linkShimIsUnwrapped() {
+        assertEquals(
+            "http://visitstore.bio/natgeo?utm_source=ig",
+            Urls.unwrapLink(
+                "https://l.instagram.com/?u=http%3A%2F%2Fvisitstore.bio%2Fnatgeo%3Futm_source%3Dig&e=abc",
+            ),
+        )
+        assertNull(Urls.unwrapLink("https://www.instagram.com/"))
+        assertNull(Urls.unwrapLink("https://l.instagram.com/?e=abc"))
+    }
+
+    @Test
     fun rootIsFeedOnly() {
         assertTrue(Urls.isRoot("https://www.instagram.com/"))
         assertTrue(Urls.isRoot("https://www.instagram.com"))

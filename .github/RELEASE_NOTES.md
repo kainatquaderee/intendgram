@@ -1,8 +1,28 @@
-# Intendgram 0.2.2
+# Intendgram 0.2.3
 
 Instagram in a fast, ad-free Android shell.
 
-## What's new in 0.2.2
+## What's new in 0.2.3
+
+- **Instagram-style in-app browser** — external links now open in a built-in
+  browser overlay with back/forward, refresh, share, open-in-system-browser and
+  an optional desktop mode. Sign-in and CAPTCHA flows still stay in the main view.
+- **Create / upload composer** — the Create tab opens Instagram's desktop
+  composer in the overlay, so posting photos from the device works.
+- **Fixed device uploads** — picked images/videos are copied into app cache
+  before handoff, fixing GeckoView's `NS_ERROR_FILE_UNRECOGNIZED_PATH` failure.
+- **Immersive post/reel/story viewer** — native bars hide for full-screen media,
+  with a native back/close button, swipe-down dismiss, and horizontal swipe
+  between creator-grid posts; reel tiles open in the proper reel viewer.
+- **Faster loading** — tuned Gecko disk/memory/media caches, preconnect and
+  speculative connection hints, bfcache, decode-immediately, and forced dark
+  rendering.
+- **Gestures & extras** — pull-to-refresh, double-tap to like with heart
+  animation + haptic, long-press haptic context menu, keep screen on while
+  video plays, copy-link action, and Home/Explore/Reels/Messages launcher
+  shortcuts.
+
+## 0.2.2
 
 - **Native bottom navigation** — Home, Explore, Reels, Create and Profile tabs
   in a fixed bottom bar. Instagram's own web bottom bar is hidden so the two
@@ -66,7 +86,7 @@ browser store.
 ## Install
 
 ```sh
-adb install -r Intendgram-v0.2.2.apk
+adb install -r Intendgram-v0.2.3.apk
 ```
 
 Android 8.0 (SDK 26) or newer. One universal APK — every architecture, ~244 MB,

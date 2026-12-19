@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="home"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_home"
+        android:shortcutShortLabel="@string/shortcut_home"
+        android:shortcutLongLabel="@string/shortcut_home">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="https://www.instagram.com/" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="explore"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_explore"
+        android:shortcutShortLabel="@string/shortcut_explore"
+        android:shortcutLongLabel="@string/shortcut_explore">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="https://www.instagram.com/explore/" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="reels"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_reels"
+        android:shortcutShortLabel="@string/shortcut_reels"
+        android:shortcutLongLabel="@string/shortcut_reels">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="https://www.instagram.com/reels/" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="messages"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_messages"
+        android:shortcutShortLabel="@string/shortcut_messages"
+        android:shortcutLongLabel="@string/shortcut_messages">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="https://www.instagram.com/direct/inbox/" />
+    </shortcut>
+</shortcuts>

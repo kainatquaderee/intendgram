@@ -2,4 +2,8 @@
 <resources>
     <!-- Only the app label lives here; screen titles are set in Compose. -->
     <string name="app_name">Intendgram</string>
+    <string name="shortcut_home">Home</string>
+    <string name="shortcut_explore">Explore</string>
+    <string name="shortcut_reels">Reels</string>
+    <string name="shortcut_messages">Messages</string>
 </resources>

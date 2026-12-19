@@ -74,9 +74,19 @@ MainActivity ─▶ IntendgramRoot (Compose chrome)
                     └── native messaging ◀── page → host bridge
 ```
 
-- **One `GeckoView` for the whole process**, created in `IntendApp.onCreate()` and owned by
-  the `Application` singleton. The activity attaches it and never recreates it; rotation is
-  absorbed by the activity's `configChanges`. Recreating it is the biggest jank source.
+- **One `GeckoView` for the whole process**, lazily created by `WebEngine.view(ctx)` and
+  owned by the `Application` singleton (`IntendApp`). The activity attaches it and never
+  recreates it; rotation is absorbed by the activity's `configChanges`. Recreating it is the
+  biggest jank source.
+- **Multi-account = one `GeckoSession` per account slot**, each with its own Gecko
+  `contextId` (`CONTEXT_ID` default, `"$CONTEXT_ID-$accountId"` otherwise) and persisted in
+  SharedPreferences `"intendgram_accounts"`. Only the active slot's session is attached to
+  the single `GeckoView`; switching accounts swaps the session (`setSession`).
+- Native **5-tab bottom nav** (`ui/BottomNav.kt`) is driven by the active session URL via
+  `tabFor(url, username)`; Instagram's own bottom bar is hidden by `hideBottomNav()` in
+  `intendgram.js`. Tapping the active tab sends `tabTap` over the port (scroll-to-top, or
+  reload feed on `/`). Launcher static shortcuts in `res/xml/shortcuts.xml` open
+  Home/Explore/Reels/Messages via deep links.
 - **Only the main process may build it.** GeckoView declares its own `android:process=":…"`
   services and Android runs `Application.onCreate` in each, so `IntendApp.onCreate` returns
   early unless `isMainProcess()`. Without that guard the child processes build nested runtimes
@@ -95,9 +105,57 @@ MainActivity ─▶ IntendgramRoot (Compose chrome)
   `handle(type=ready|blocked|log)`; host→page commands go through `window.__ig.cmd({cmd,arg})`.
   Settings are pushed as `{"hideSponsored","hideSuggested","hideChrome"}` whenever
   `AppSettings` changes.
-- `core/Urls.kt` (`INTERNAL_HOSTS`, `isRoot`, `isExternal`, `firstLink`) is pure and the only
-  unit-tested code (`app/src/test/…/UrlsTest.kt`). Keep it dependency-free.
+- `core/Urls.kt` (`INTERNAL_HOSTS`, `isRoot`, `isExternal`, `isCaptcha`, `isSignIn`,
+  `isImmersive`, `firstLink`) is pure and the only unit-tested code (`app/src/test/…/UrlsTest.kt`).
+  Keep it dependency-free.
 - Dark-only theme; accent Instagram pink `#E1306C`; palette lives in `ui/theme/Theme.kt`.
+- **In-app browser overlay**: external links open in an overlay `GeckoSession` owned by
+  `WebEngine` (`InAppPage`, `inApp: StateFlow<InAppPage?>`), shown under `InAppBar` in `App.kt`
+  in its own lazily created `GeckoView` (`engine.inAppView(ctx)`, attached over the main view
+  only while `inApp != null`). Swapping sessions on the single main `GeckoView` and back left
+  the overlay's pixels on screen until a reload, so the overlay must not share it; the main
+  session stays active underneath and `closeInAppNow()` only deactivates the overlay session
+  and clears `_inApp`. The overlay session reuses the account's `contextId`, can switch
+  mobile/desktop UA+viewport, and has its own `InAppContent`/`InAppProgress`/`InAppNavigation`
+  delegates and `InAppMessages` port delegate (settings + one-shot host command; ignores
+  non-top frames and never writes account state). `openExternalLinks` settings toggle
+  (default `false` = in-app browser) controls routing; CAPTCHA/sign-in hosts
+  (`Urls.isCaptcha`/`Urls.isSignIn`) always stay in the main view. Main `load()`/`show(next)`
+  also closes the overlay.
+- **Desktop Create composer**: mobile Instagram web has no upload UI. The Create tab/button
+  calls `engine.openComposer()`, which opens the overlay with desktop UA at
+  `https://www.instagram.com/` and sends the one-shot `"create"` port command; `intendgram.js`
+  `openCreate()` waits for and clicks the desktop sidebar create entry (`<a href="#">` with
+  text containing "Create" / aria-label "Create" or "New post"), opening the "Create new post"
+  modal (there is no working `/create/select/` URL — it redirects to the profile).
+- **File picker**: GeckoView 153's `FilePrompt.confirm` only resolves `file://` / raw
+  `com.android.externalstorage.documents` paths; MediaStore/Downloads document URIs fail with
+  `NS_ERROR_FILE_UNRECOGNIZED_PATH`. `WebEngine.onFilePromptResult` copies each picked
+  `content://` stream into `cacheDir/picks/pick_<ts>_<n>.<ext>` and confirms with
+  `Uri.fromFile`, dismissing on copy failure. `MainActivity` wires the
+  `ACTION_OPEN_DOCUMENT` launcher.
+- **Settings hub**: native settings screen opens Instagram web settings routes; per-row
+  "open in Instagram" actions go through `openSetting` (`clickLabel` on the page labels with a
+  route fallback). Context menu (long-press) offers copy/open/share/save image via
+  `WebShare` + FileProvider; haptics on long-press and double-tap like.
+- **Immersive viewer**: `Urls.isImmersive(url)` covers `/p/<code>`, `/reel/<code>`,
+  `/reels/<code>`, `/tv/<code>`, `/<user>/p|reel|tv/<code>`, `/stories/<user>/<id>`. In
+  immersive mode `App.kt` hides the native top bar, bottom nav and system bars (transient-bars
+  restore) and overlays a 40dp native back/close button (Close for stories, ArrowBack
+  otherwise). Back exits the viewer; swipe-down dismisses reels/stories in page JS.
+- **Creator grid**: singular `/reel/<code>/` clicks are rewritten to plural `/reels/<code>/`
+  (page JS + `onLoadRequest`) so reels open in the reel viewer. Grid order is remembered in
+  `sessionStorage["intendgram.grid"]`; horizontal swipe on `/p/<code>/` navigates to the
+  neighbour (carousel pages excluded).
+- **Page gestures & extras**: pull-to-refresh via touch handling; double-tap media like with
+  heart animation + native haptic; keep-screen-on while a video plays (`mediaPlaying`);
+  `isGlobalHeader` keeps profile `<header>`s intact while hiding only slim global bars
+  (skips headers inside `<article>`, top ≥150, height ≤0/≥110, or containing followers/following
+  links).
+- **Caching/speed**: `assets/geckoview-config.yaml` is copied to `filesDir` on start when
+  changed and passed to `GeckoRuntimeSettings.configFilePath`; it tunes disk/memory/media
+  caches, bfcache for viewers, preconnect/speculative parallelism and decode-immediately.
+  `preferredColorScheme(COLOR_SCHEME_DARK)` forces dark rendering.
 
 ## Instagram-specific rules (easy to get wrong)
 

@@ -1,5 +1,6 @@
 package dev.intendgram.ui
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -25,8 +26,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Share
@@ -51,11 +54,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -68,6 +73,7 @@ import dev.intendgram.data.AccountStore
 import dev.intendgram.data.SettingsStore
 import dev.intendgram.ui.activities.SettingsActivityScreen
 import dev.intendgram.ui.settings.SettingsScreen
+import dev.intendgram.web.InAppPage
 import dev.intendgram.web.WebShare
 import dev.intendgram.ui.theme.IGPalette
 import dev.intendgram.web.WebEngine
@@ -100,6 +106,9 @@ fun IntendgramRoot(
     val adsHidden by engine.adsHidden.collectAsStateWithLifecycle()
     val pageReady by engine.pageReady.collectAsStateWithLifecycle()
     val fullscreen by engine.fullscreen.collectAsStateWithLifecycle()
+    val inApp by engine.inApp.collectAsStateWithLifecycle()
+    val immersive = Urls.isImmersive(url)
+    val chromeHidden = fullscreen || immersive || inApp != null
 
     var screen by rememberSaveable { mutableStateOf<Screen?>(null) }
     var showAccounts by remember { mutableStateOf(false) }
@@ -110,8 +119,8 @@ fun IntendgramRoot(
     val activeUsername = accountList.firstOrNull { it.id == activeAccount }?.username
     val activeTab = tabFor(url, activeUsername)
 
-    // Fullscreen hides the bars; leaving it brings them back until the OS restores us.
-    FullscreenSystemBars(active = fullscreen)
+    // Fullscreen and media viewers hide the bars; leaving brings them back until the OS restores us.
+    FullscreenSystemBars(active = chromeHidden)
 
     BackHandler(enabled = fullscreen) { engine.closeFullscreen() }
     BackHandler(enabled = !fullscreen && contextMenu != null) { engine.dismissContextMenu() }
@@ -122,6 +131,8 @@ fun IntendgramRoot(
     }
     // First run: the disclaimer must be acknowledged, so swallow back until it is.
     BackHandler(enabled = !app.disclaimerAccepted) { /* must be acknowledged */ }
+    // In-app browser overlay owns back while it is open: history first, then close.
+    BackHandler(enabled = app.disclaimerAccepted && inApp != null) { engine.inAppBack() }
 
     Box(Modifier.fillMaxSize().background(IGPalette.Canvas)) {
         Column(Modifier.fillMaxSize()) {
@@ -133,7 +144,16 @@ fun IntendgramRoot(
                         WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                     ),
             ) {
-                if (!fullscreen) {
+                if (inApp != null) {
+                    InAppBar(
+                        page = inApp!!,
+                        onClose = engine::closeInApp,
+                        onBack = engine::inAppBack,
+                        onRefresh = engine::inAppReload,
+                        onShare = engine::shareInApp,
+                        onOpenExternal = engine::openInAppExternally,
+                    )
+                } else if (!chromeHidden) {
                     TopBar(
                         url = url,
                         loading = loading,
@@ -150,30 +170,67 @@ fun IntendgramRoot(
                         onMessages = { engine.load("https://www.instagram.com/direct/inbox/") },
                         onAccounts = { showAccounts = true },
                         onSharePage = engine::shareCurrent,
+                        onCopyLink = {
+                            clipboard.setText(AnnotatedString(url))
+                            Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+                        },
                         onOpenInBrowser = engine::openInBrowser,
                         onAbout = { screen = Screen.About },
                     )
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     AndroidView(factory = { engine.view(it) }, modifier = Modifier.fillMaxSize())
+                    if (inApp != null) {
+                        AndroidView(
+                            factory = { engine.inAppView(it) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     if (!everReady) Splash()
                 }
             }
-            if (!fullscreen) {
+            if (!chromeHidden) {
                 BottomNavBar(
                     active = activeTab,
-                    onCreate = { engine.load("https://www.instagram.com/create/select/") },
+                    onCreate = engine::openComposer,
                     onSelect = { tab ->
-                        when (tab) {
-                            Tab.Home -> engine.load(Urls.HOME)
-                            Tab.Explore -> engine.load("https://www.instagram.com/explore/")
-                            Tab.Reels -> engine.load("https://www.instagram.com/reels/")
-                            Tab.Create -> engine.load("https://www.instagram.com/create/select/")
-                            Tab.Profile ->
-                                activeUsername?.let { engine.load("https://www.instagram.com/$it/") }
-                                    ?: engine.load(Urls.HOME)
+                        if (tab == activeTab) {
+                            engine.tabTap()
+                        } else {
+                            when (tab) {
+                                Tab.Home -> engine.load(Urls.HOME)
+                                Tab.Explore -> engine.load("https://www.instagram.com/explore/")
+                                Tab.Reels -> engine.load("https://www.instagram.com/reels/")
+                                Tab.Create -> engine.openComposer()
+                                Tab.Profile ->
+                                    activeUsername?.let { engine.load("https://www.instagram.com/$it/") }
+                                        ?: engine.load(Urls.HOME)
+                            }
                         }
                     },
+                )
+            }
+        }
+
+        // Media viewers hide the shell bars, so give them a native escape hatch
+        // in the same top-left spot Instagram puts its own back / close button.
+        if (immersive && screen == null && inApp == null) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 12.dp, top = 26.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .clickable { if (canBack) engine.back() else engine.goHome() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (url.contains("/stories/")) Icons.Rounded.Close
+                    else Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -184,6 +241,7 @@ fun IntendgramRoot(
                     settings = settings,
                     blocked = blocked,
                     adsHidden = adsHidden,
+                    onClearCache = { engine.clearCache() },
                     onClearData = { engine.clearData() },
                     onAbout = { screen = Screen.About },
                 )
@@ -291,6 +349,7 @@ private fun TopBar(
     onMessages: () -> Unit,
     onAccounts: () -> Unit,
     onSharePage: () -> Unit,
+    onCopyLink: () -> Unit,
     onOpenInBrowser: () -> Unit,
     onAbout: () -> Unit,
 ) {
@@ -358,6 +417,9 @@ private fun TopBar(
                     MenuItem(Icons.Rounded.Share, "Share page", enabled = true) {
                         menu = false; onSharePage()
                     }
+                    MenuItem(Icons.Rounded.ContentCopy, "Copy link", enabled = true) {
+                        menu = false; onCopyLink()
+                    }
                     MenuItem(Icons.Rounded.OpenInBrowser, "Open in browser", enabled = true) {
                         menu = false; onOpenInBrowser()
                     }
@@ -371,6 +433,67 @@ private fun TopBar(
             if (loading) {
                 LinearProgressIndicator(
                     progress = { (progress.coerceIn(0, 100)) / 100f },
+                    modifier = Modifier.fillMaxWidth().height(2.dp),
+                    color = IGPalette.Accent,
+                    trackColor = IGPalette.Outline,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Toolbar for the in-app browser overlay: close, page identity, reload and
+ * "open in the system browser". Shaped like a native app's in-app browser, not
+ * a desktop tab strip.
+ */
+@Composable
+private fun InAppBar(
+    page: InAppPage,
+    onClose: () -> Unit,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onShare: () -> Unit,
+    onOpenExternal: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().background(IGPalette.Canvas)) {
+        Row(
+            Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BarIcon(Icons.Rounded.Close, "Close", enabled = true, onClick = onClose)
+            if (page.canBack) {
+                BarIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", enabled = true, onClick = onBack)
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                Text(
+                    page.title.ifBlank { Urls.host(page.url) },
+                    color = IGPalette.Text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (page.title.isNotBlank()) {
+                    Text(
+                        Urls.host(page.url),
+                        color = IGPalette.Dim,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            BarIcon(Icons.Rounded.Refresh, "Refresh", enabled = true, onClick = onRefresh)
+            BarIcon(Icons.Rounded.Share, "Share", enabled = true, onClick = onShare)
+            BarIcon(Icons.Rounded.OpenInBrowser, "Open in browser", enabled = true, onClick = onOpenExternal)
+        }
+        Box(Modifier.fillMaxWidth().height(2.dp)) {
+            if (page.loading) {
+                LinearProgressIndicator(
+                    progress = { (page.progress.coerceIn(0, 100)) / 100f },
                     modifier = Modifier.fillMaxWidth().height(2.dp),
                     color = IGPalette.Accent,
                     trackColor = IGPalette.Outline,

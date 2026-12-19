@@ -255,6 +255,243 @@
     }
   }
 
+  /* ------------------------------------------- layer 2b: creator grid taps */
+  // Profile grid tiles are plain links: /p/<code>/ for posts, /reel/<code>/ for
+  // reels. Mobile web renders both as a cramped "post page" — for a reel that
+  // is a small <video> box with likes underneath, not the player the Reels tab
+  // gives you. A tap in the grid is corrected here, before Instagram's router
+  // sees it:
+  //   * reels open at /reels/<code>/, the real viewer: fullscreen, autoplay,
+  //     vertical swipe to the next reel (same page the Reels tab opens);
+  //   * posts keep their page, but the grid order is remembered so a
+  //     horizontal swipe on the post shows the neighbouring post, like the
+  //     app's swipeable post viewer.
+  var GRID_KEY = "intendgram.grid";
+
+  // Normalised viewer URL for a grid link, or "" when it is not a grid tile.
+  function viewerPath(href) {
+    var path = String(href || "").split("?")[0].split("#")[0];
+    var reel = path.match(/^\/(?:[^\/]+\/)?reels?\/([A-Za-z0-9_-]+)\/?$/);
+    if (reel) return "/reels/" + reel[1] + "/";
+    var post = path.match(/^\/(?:[^\/]+\/)?p\/([A-Za-z0-9_-]+)\/?$/);
+    if (post) return "/p/" + post[1] + "/";
+    return "";
+  }
+
+  // Grid tiles in document order. Feed posts live inside <article> and are
+  // never part of this list.
+  function gridList() {
+    var out = [];
+    var seen = {};
+    var links = document.querySelectorAll('a[href*="/p/"], a[href*="/reel"]');
+    for (var i = 0; i < links.length; i++) {
+      if (links[i].closest("article")) continue;
+      var v = viewerPath(links[i].getAttribute("href"));
+      if (!v || seen[v]) continue;
+      seen[v] = 1;
+      out.push(v);
+    }
+    return out;
+  }
+
+  function rememberGrid(anchor) {
+    try {
+      var items = gridList();
+      if (items.length < 2) return;
+      var at = items.indexOf(viewerPath(anchor.getAttribute("href")));
+      sessionStorage.setItem(
+        GRID_KEY,
+        JSON.stringify({ items: items, index: at < 0 ? 0 : at })
+      );
+    } catch (e) { /* storage can be denied; swipe just won't have neighbours */ }
+  }
+
+  function routeGridTap(e) {
+    if (e.defaultPrevented || e.button > 0 || e.metaKey || e.ctrlKey) return;
+    var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!a || a.closest("article")) return;
+    var path = String(a.getAttribute("href") || "").split("?")[0].split("#")[0];
+    if (path.indexOf("/p/") < 0 && path.indexOf("/reel") < 0) return;
+    rememberGrid(a);
+    // Only the singular /reel/ link needs redirecting; /reels/ is already the
+    // viewer, and /p/ posts keep their own page (swipe handles neighbours).
+    if (!/^\/(?:[^\/]+\/)?reel\//.test(path)) return;
+    var target = viewerPath(path);
+    if (!target) return;
+    e.preventDefault();
+    e.stopPropagation();
+    location.assign(target);
+  }
+
+  var swipeStart = null;
+  var lastTap = null;
+
+  // The post page's own carousel uses horizontal swipes too; when one is
+  // present, the carousel wins and the grid does not steal the gesture.
+  function carouselPresent() {
+    return !!document.querySelector(
+      'button[aria-label*="next" i], button[aria-label*="go back" i],' +
+      'button[aria-label*="previous" i]'
+    );
+  }
+
+  function onSwipeStart(e) {
+    lastTap = null;
+    if (!e.touches || e.touches.length !== 1) { swipeStart = null; return; }
+    var top = (window.scrollY || document.documentElement.scrollTop || 0) <= 0;
+    swipeStart = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+      atTop: top
+    };
+  }
+
+  function onSwipeEnd(e) {
+    var start = swipeStart;
+    swipeStart = null;
+    if (!start || !e.changedTouches || !e.changedTouches.length) return;
+    var t = e.changedTouches[0];
+    var dx = t.clientX - start.x;
+    var dy = t.clientY - start.y;
+
+    // ---- double tap = like (Instagram's signature feed gesture) ----------
+    if (Math.abs(dx) < 30 && Math.abs(dy) < 30) {
+      var now = Date.now();
+      if (lastTap && now - lastTap.t < 320 &&
+          Math.abs(t.clientX - lastTap.x) < 40 && Math.abs(t.clientY - lastTap.y) < 40) {
+        lastTap = null;
+        onDoubleTap(t.clientX, t.clientY);
+        return;
+      }
+      lastTap = { t: now, x: t.clientX, y: t.clientY };
+      return;
+    }
+
+    // ---- horizontal swipe between grid neighbours (post pages) -----------
+    if (Math.abs(dx) >= 64 && Math.abs(dx) >= Math.abs(dy) * 1.6) {
+      if (!/^\/p\/[^\/]+\/?$/.test(location.pathname || "")) return;
+      if (carouselPresent()) return;
+      var saved = null;
+      try { saved = JSON.parse(sessionStorage.getItem(GRID_KEY) || "null"); } catch (err) { return; }
+      if (!saved || !saved.items || saved.items.length < 2) return;
+      var at = saved.items.indexOf(viewerPath(location.pathname));
+      if (at < 0) return;
+      var next = at + (dx < 0 ? 1 : -1);
+      if (next < 0 || next >= saved.items.length) return;
+      location.assign(saved.items[next]);
+      return;
+    }
+
+    // ---- swipe down to dismiss a reel or story viewer ---------------------
+    if (dy > 130 && Math.abs(dy) > Math.abs(dx) * 1.6) {
+      var vp = location.pathname || "";
+      if (/^\/(?:[^\/]+\/)?reels?\/[A-Za-z0-9_-]+\/?$/.test(vp) ||
+          /^\/stories\/[^\/]+\/[^\/]+/.test(vp)) {
+        history.back();
+        return;
+      }
+    }
+
+    // ---- pull down from the top = refresh (feed/profile/explore) ----------
+    if (start.atTop && dy > 110 && Math.abs(dx) < Math.abs(dy) * 0.6) {
+      var p = location.pathname || "";
+      if (/^\/(reels?|stories|direct|accounts|p)\b/.test(p)) return;
+      var el = e.target;
+      if (el && el.closest && el.closest("input, textarea, [contenteditable='true']")) return;
+      report("haptic", { kind: "refresh" });
+      location.reload();
+    }
+  }
+
+  // ---------- double-tap like + heart burst + haptics ---------------------
+  function ensureNativeStyle() {
+    if (document.getElementById("ig-native-style")) return;
+    var st = document.createElement("style");
+    st.id = "ig-native-style";
+    st.textContent =
+      "@keyframes igHeartPop{0%{transform:scale(.2);opacity:0}" +
+      "20%{transform:scale(1.15);opacity:1}60%{transform:scale(1);opacity:1}" +
+      "100%{transform:scale(1.3);opacity:0}}" +
+      ".ig-heart-pop{position:fixed;width:96px;height:96px;margin:-48px 0 0 -48px;" +
+      "pointer-events:none;z-index:2147483647;animation:igHeartPop .85s ease-out forwards}";
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  function heartPop(x, y) {
+    try {
+      ensureNativeStyle();
+      var el = document.createElement("div");
+      el.className = "ig-heart-pop";
+      el.style.left = x + "px";
+      el.style.top = y + "px";
+      el.innerHTML =
+        '<svg viewBox="0 0 24 24" width="96" height="96" fill="#fff">' +
+        '<path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 ' +
+        '7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 ' +
+        '5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>';
+      document.documentElement.appendChild(el);
+      setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 900);
+    } catch (err) { /* the like still happened */ }
+  }
+
+  // The largest media element under the tap, searched inside the post scope.
+  function mediaAt(x, y, scope) {
+    var els = scope.getElementsByTagName("video");
+    var i, r;
+    for (i = 0; i < els.length; i++) {
+      r = els[i].getBoundingClientRect();
+      if (r.width >= 120 && r.height >= 120 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        return els[i];
+      }
+    }
+    els = scope.getElementsByTagName("img");
+    for (i = 0; i < els.length; i++) {
+      r = els[i].getBoundingClientRect();
+      if (r.width >= 120 && r.height >= 120 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        return els[i];
+      }
+    }
+    return null;
+  }
+
+  function likeButton(scope) {
+    var unlike = scope.querySelector('[aria-label="Unlike"]');
+    if (unlike) return null; // already liked; native double-tap never unlikes
+    var like = scope.querySelector('[aria-label="Like"]');
+    if (!like) return null;
+    if (like.tagName === "BUTTON" || like.getAttribute("role") === "button") return like;
+    return like.closest("button, [role='button']") || like;
+  }
+
+  function onDoubleTap(x, y) {
+    try {
+      var target = document.elementFromPoint(x, y);
+      if (!target || target.closest("a, button, input, textarea, [contenteditable='true']")) return;
+      var scope = (target.closest("article") || target.closest("main") || document);
+      if (!mediaAt(x, y, scope)) return;
+      var btn = likeButton(scope);
+      if (btn) { try { btn.click(); } catch (err) {} }
+      heartPop(x, y);
+      report("haptic", { kind: "like" });
+    } catch (err) { /* never break the page */ }
+  }
+
+  // ---------- report video playback so the host can hold the screen on ---
+  var wasPlaying = false;
+  function reportPlaying() {
+    try {
+      var now = false;
+      var vs = document.getElementsByTagName("video");
+      for (var i = 0; i < vs.length; i++) {
+        if (!vs[i].paused && !vs[i].ended && vs[i].readyState >= 2) { now = true; break; }
+      }
+      if (now !== wasPlaying) {
+        wasPlaying = now;
+        report("playing", { value: now });
+      }
+    } catch (err) { /* ignore */ }
+  }
+
   /* ------------------------------------------------------ layer 3: branding */
 
   // Instagram's global top bar is a <header> (or role=banner) that is not part
@@ -263,7 +500,13 @@
   function isGlobalHeader(el) {
     if (el.closest("article")) return false;
     var r = el.getBoundingClientRect();
-    return r.height > 0 && r.top < 150;
+    if (r.height <= 0 || r.top >= 150) return false;
+    // The profile page's identity block (avatar, counts, bio, follow/edit
+    // buttons) is also a <header> pinned at the top. It is much taller than
+    // the app's 52px nav bar and always carries the followers/following links,
+    // so neither test may hide it.
+    if (el.querySelector('a[href*="/followers"], a[href*="/following"]')) return false;
+    return r.height < 110;
   }
 
   function hideTopBar() {
@@ -418,6 +661,49 @@
     return true;
   }
 
+  // The desktop create composer has no URL of its own: it opens from the left
+  // sidebar "+" (Create). The host asks for this after loading home with a
+  // desktop UA in the in-app overlay.
+  function openCreate() {
+    if (window.top !== window) return;
+    var tries = 0;
+    function findTrigger() {
+      var sel = [
+        'a[href*="/create"]',
+        'a[aria-label*="Create" i]',
+        'a[aria-label*="New post" i]',
+        'button[aria-label*="Create" i]',
+        '[role="button"][aria-label*="Create" i]'
+      ];
+      for (var s = 0; s < sel.length; s++) {
+        var el = document.querySelector(sel[s]);
+        if (el) return el.closest("a, button, [role='button']") || el;
+      }
+      // The desktop sidebar entry is `<a href="#">New postCreate</a>`.
+      var all = document.querySelectorAll("a, button, [role='button']");
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].closest("article")) continue;
+        var t = (all[i].textContent || "").trim().toLowerCase();
+        if (t.indexOf("create") >= 0 && t.length <= 24) return all[i];
+      }
+      return null;
+    }
+    function attempt() {
+      var el = findTrigger();
+      if (el) {
+        try {
+          el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+          el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+          el.click();
+        } catch (e) {}
+        return;
+      }
+      tries++;
+      if (tries < 40) setTimeout(attempt, 250);
+    }
+    attempt();
+  }
+
   function openSetting(arg) {
     var labels = (arg && arg.labels) || [];
     var fallback = (arg && arg.fallback) || "";
@@ -459,6 +745,16 @@
       if (o.cmd === "settings") applySettings(o.arg);
       else if (o.cmd === "sweep") schedule();
       else if (o.cmd === "openSetting") openSetting(o.arg);
+      else if (o.cmd === "create") openCreate();
+      else if (o.cmd === "tabTap") {
+        var y = window.scrollY || document.documentElement.scrollTop || 0;
+        if (y > 40) {
+          try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (e) { window.scrollTo(0, 0); }
+        } else if ((location.pathname || "/") === "/") {
+          report("haptic", { kind: "refresh" });
+          location.reload();
+        }
+      }
     },
     settings: applySettings,
     count: function () { return removed; }
@@ -476,6 +772,12 @@
     reportAccount();
 
     document.addEventListener("click", blockAppHandoff, true);
+    document.addEventListener("click", routeGridTap, true);
+    document.addEventListener("touchstart", onSwipeStart, { passive: true, capture: true });
+    document.addEventListener("touchend", onSwipeEnd, { passive: true, capture: true });
+    document.addEventListener("play", reportPlaying, true);
+    document.addEventListener("pause", reportPlaying, true);
+    document.addEventListener("ended", reportPlaying, true);
 
     var observer = new MutationObserver(function () { schedule(); });
     var start = function () {

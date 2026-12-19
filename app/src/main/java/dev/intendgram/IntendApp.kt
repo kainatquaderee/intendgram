@@ -47,11 +47,29 @@ class IntendApp : Application() {
             .remoteDebuggingEnabled(BuildConfig.DEBUG)
             .webManifest(false)
             .aboutConfigEnabled(false)
+            // The shell is dark-only; tell Gecko the same so pages that honour
+            // prefers-color-scheme (Instagram included) match the native app.
+            .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_DARK)
+            .configFilePath(syncConfig())
             .build()
         runtime = GeckoRuntime.create(this, runtimeSettings)
 
         engine = WebEngine(this, runtime, settings, accounts)
         engine.installExtension()
+    }
+
+    /**
+     * GeckoView reads prefs only from a real file path, not an APK asset, so
+     * mirror the bundled config into filesDir and rewrite it whenever the
+     * asset changes (app update).
+     */
+    private fun syncConfig(): String {
+        val out = File(filesDir, "geckoview-config.yaml")
+        runCatching {
+            val bytes = assets.open("geckoview-config.yaml").use { it.readBytes() }
+            if (!out.exists() || !out.readBytes().contentEquals(bytes)) out.writeBytes(bytes)
+        }
+        return out.absolutePath
     }
 
     private fun isMainProcess(): Boolean {

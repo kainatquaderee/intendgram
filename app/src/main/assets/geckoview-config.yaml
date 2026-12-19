@@ -1,0 +1,32 @@
+# GeckoView runtime prefs, read by GeckoRuntimeSettings.configFilePath().
+# Copy lives in app/src/main/assets/geckoview-config.yaml and is synced to
+# filesDir on every start (see IntendApp). Tuned for the Instagram client:
+# keep more of the feed/reels on disk so cold opens and revisits paint from
+# cache instead of the network.
+prefs:
+  # --- HTTP disk + memory cache -------------------------------------------
+  browser.cache.disk.enable: true
+  # Fixed cap; Firefox's "smart size" would otherwise pick its own.
+  browser.cache.disk.smart_size.enabled: false
+  browser.cache.disk.capacity: 262144          # KB = 256 MB
+  browser.cache.memory.enable: true
+  browser.cache.memory.capacity: 65536         # KB = 64 MB
+  browser.cache.memory.max_entry_size: 20480   # KB = 20 MB
+
+  # --- Keep visited pages bfcache-able --------------------------------
+  browser.sessionhistory.max_total_viewers: 8
+
+  # --- Parallelism / preconnect heading into Instagram -------------------
+  network.http.max-persistent-connections-per-server: 10
+  network.http.speculative-parallel-limit: 10
+  network.predictor.enabled: true
+  network.predictor.enable-prefetch: true
+  network.dns.disablePrefetch: false
+  network.preload: true
+
+  # --- Media (reels / feed videos) ---------------------------------------
+  media.cache_size: 786432                     # KB = 768 MB
+  media.cache_readahead_limit: 120             # seconds
+
+  # --- Image decoding -----------------------------------------------------
+  image.decode-immediately.enabled: true

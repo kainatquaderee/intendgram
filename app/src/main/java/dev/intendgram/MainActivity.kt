@@ -91,8 +91,11 @@ class MainActivity : ComponentActivity() {
 
     private fun keepScreenOn() {
         lifecycleScope.launch {
-            app.settings.state.collect { s ->
-                if (s.keepScreenOn) {
+            kotlinx.coroutines.flow.combine(
+                app.settings.state,
+                app.engine.mediaPlaying,
+            ) { s, playing -> s.keepScreenOn || playing }.collect { on ->
+                if (on) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

@@ -4,8 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -35,6 +39,21 @@ data class ContextTarget(
     val link: String?,
     val image: String?,
     val label: String?,
+)
+
+/**
+ * A page shown in the in-app browser overlay: external links (the way
+ * Instagram's own app keeps you inside it) and the desktop web composer for
+ * creating posts. The overlay swaps the view's session, leaving the feed and
+ * its back stack untouched underneath.
+ */
+data class InAppPage(
+    val url: String,
+    val title: String = "",
+    val loading: Boolean = true,
+    val progress: Int = 0,
+    val canBack: Boolean = false,
+    val desktop: Boolean = false,
 )
 
 /**
@@ -74,8 +93,10 @@ class WebEngine(
     private val _adsHidden = MutableStateFlow(0)
     private val _pageReady = MutableStateFlow(false)
     private val _fullscreen = MutableStateFlow(false)
+    private val _mediaPlaying = MutableStateFlow(false)
     private val _contextTarget = MutableStateFlow<ContextTarget?>(null)
     private val _activeAccount = MutableStateFlow(accounts.currentId)
+    private val _inApp = MutableStateFlow<InAppPage?>(null)
 
     /** Tracked current address (updated on pushState too, not just full loads). */
     val url: StateFlow<String> = _url.asStateFlow()
@@ -95,11 +116,24 @@ class WebEngine(
     /** True while a page element is presented full-screen. */
     val fullscreen: StateFlow<Boolean> = _fullscreen.asStateFlow()
 
+    /** True while a video on the page is actually playing. */
+    val mediaPlaying: StateFlow<Boolean> = _mediaPlaying.asStateFlow()
+
     /** Set when the page reports a long-press worth a native sheet. */
     val contextMenu: StateFlow<ContextTarget?> = _contextTarget.asStateFlow()
 
     /** The id of the account whose session is attached to the view. */
     val activeAccount: StateFlow<String> = _activeAccount.asStateFlow()
+
+    /** Non-null while the in-app browser overlay is covering the account page. */
+    val inApp: StateFlow<InAppPage?> = _inApp.asStateFlow()
+
+    /** The overlay's own session, recreated when the desktop/mobile mode changes. */
+    private var inAppSession: GeckoSession? = null
+    private var _inAppView: GeckoView? = null
+    private var inAppDesktop = false
+    private var inAppPort: WebExtension.Port? = null
+    private var inAppPendingCmd: String? = null
 
     /** The extension background page's port, used for blocking config/reports. */
     private var blockPort: WebExtension.Port? = null
@@ -203,6 +237,33 @@ class WebEngine(
         return v
     }
 
+    /**
+     * The overlay browser gets its own GeckoView instead of swapping sessions on
+     * the main one: re-binding a paused main session painted nothing until a
+     * reload. This view is only attached while the overlay is open.
+     */
+    fun inAppView(ctx: Context): GeckoView {
+        _inAppView?.let { v ->
+            inAppSession?.let { s ->
+                if (v.session !== s) v.setSession(s)
+            }
+            return v
+        }
+        val v = GeckoView(ctx).apply {
+            setBackgroundColor(BACKGROUND)
+            layoutParams = android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            inAppSession?.let { s ->
+                setSession(s)
+                s.setActive(true)
+            }
+        }
+        _inAppView = v
+        return v
+    }
+
     init {
         scope.launch {
             settings.state.collect { s ->
@@ -250,6 +311,7 @@ class WebEngine(
 
     fun load(url: String) {
         main.post {
+            if (_inApp.value != null) closeInAppNow()
             if (!extensionReady) {
                 pendingUrl = url
                 return@post
@@ -276,7 +338,17 @@ class WebEngine(
         main.post { current().session.stop() }
     }
 
+    /** Tapping the already-active bottom tab: back to top, refresh on the feed. */
+    fun tabTap() = cmd("tabTap")
+
     /** Wipes cookies/cache/storage and returns to the start page. */
+    /** Drops cached images/pages/video without touching cookies or login state. */
+    fun clearCache() {
+        main.post {
+            runtime.storageController.clearData(StorageController.ClearFlags.ALL_CACHES)
+        }
+    }
+
     fun clearData() {
         main.post {
             runtime.storageController.clearData(StorageController.ClearFlags.ALL)
@@ -322,6 +394,7 @@ class WebEngine(
 
     /** Moves the view to [next]: deactivates the old session, binds the new one. */
     private fun show(next: Slot) {
+        if (_inApp.value != null) closeInAppNow()
         val prev = activeSlot
         if (prev === next) return
         prev?.session?.setActive(false)
@@ -338,6 +411,7 @@ class WebEngine(
         _progress.value = 0
         _pageReady.value = next.everLoaded
         _fullscreen.value = false
+        _mediaPlaying.value = false
         _contextTarget.value = null
         if (!next.everLoaded) next.session.loadUri(settings.current.startPage)
     }
@@ -371,6 +445,8 @@ class WebEngine(
                 }
             }
             "blocked" -> _adsHidden.value = o.optInt("count", 0)
+            "haptic" -> vibrate(if (o.optString("kind") == "like") 25L else 15L)
+            "playing" -> _mediaPlaying.value = o.optBoolean("value", false)
             "click" -> {
                 if (!o.optBoolean("ok", true)) {
                     val fallback = o.optString("fallback")
@@ -450,6 +526,106 @@ class WebEngine(
         if (Urls.isExternal(u) || u.startsWith("https://", true)) openExternal(u)
     }
 
+    // -------------------------------------------------------- in-app browser
+
+    /**
+     * Shows [url] in the overlay browser. It uses the active account's cookie
+     * jar (the same way Instagram's in-app browser is signed in) but keeps its
+     * own history, so the feed underneath is never navigated away from.
+     *
+     * [desktop] switches the overlay to a desktop user agent and viewport; that
+     * is what makes Instagram's upload composer render at all, because the
+     * mobile web build has no create UI.
+     */
+    fun openInApp(url: String, desktop: Boolean = false) {
+        main.post { openInAppNow(url, desktop) }
+    }
+
+    /**
+     * Opens Instagram's desktop create composer in the overlay. The mobile web
+     * build has no upload UI at all, and `/create/select/` only redirects to a
+     * profile; the desktop build opens the composer from the sidebar "+".
+     */
+    fun openComposer() {
+        main.post { openInAppNow(Urls.HOME, desktop = true, cmd = "create") }
+    }
+
+    fun closeInApp() {
+        main.post { closeInAppNow() }
+    }
+
+    fun inAppBack() {
+        main.post { if (_inApp.value?.canBack == true) inAppSession?.goBack() else closeInAppNow() }
+    }
+
+    fun inAppForward() {
+        main.post { inAppSession?.goForward() }
+    }
+
+    fun inAppReload() {
+        main.post { inAppSession?.reload() }
+    }
+
+    /** Share/open the URL the overlay is showing. */
+    fun shareInApp() {
+        _inApp.value?.url?.takeIf { it.isNotBlank() }?.let { WebShare.shareText(context, it) }
+    }
+
+    fun openInAppExternally() {
+        _inApp.value?.url?.takeIf { it.isNotBlank() }?.let(::openExternal)
+    }
+
+    private fun openInAppNow(url: String, desktop: Boolean, cmd: String? = null) {
+        if (inAppSession == null || inAppDesktop != desktop) {
+            runCatching { inAppPort?.disconnect() }
+            inAppPort = null
+            inAppSession?.let { runCatching { it.close() } }
+            inAppDesktop = desktop
+            inAppSession = GeckoSession(
+                GeckoSessionSettings.Builder()
+                    .contextId(if (activeId == AccountStore.DEFAULT_ID) CONTEXT_ID else "$CONTEXT_ID-$activeId")
+                    .usePrivateMode(false)
+                    .displayMode(GeckoSessionSettings.DISPLAY_MODE_MINIMAL_UI)
+                    .viewportMode(
+                        if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                        else GeckoSessionSettings.VIEWPORT_MODE_MOBILE,
+                    )
+                    .userAgentMode(
+                        if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                        else GeckoSessionSettings.USER_AGENT_MODE_MOBILE,
+                    )
+                    .build(),
+            ).also { s ->
+                s.setContentDelegate(InAppContent())
+                s.setProgressDelegate(InAppProgress())
+                s.setNavigationDelegate(InAppNavigation())
+                s.setPermissionDelegate(EnginePermissions(current()))
+                s.setPromptDelegate(EnginePrompt())
+                s.open(runtime)
+                extension?.let { ext ->
+                    runCatching {
+                        s.webExtensionController.setMessageDelegate(ext, InAppMessages(), NATIVE_APP)
+                    }.onFailure { Log.w(TAG, "in-app delegate failed", it) }
+                }
+            }
+        }
+        val s = inAppSession ?: return
+        if (_inAppView?.session !== s) _inAppView?.setSession(s)
+        s.setActive(true)
+        inAppPendingCmd = cmd
+        _inApp.value = InAppPage(url = url, desktop = desktop)
+        s.loadUri(url)
+    }
+
+    private fun closeInAppNow() {
+        if (_inApp.value == null) return
+        inAppSession?.setActive(false)
+        inAppPendingCmd = null
+        runCatching { inAppPort?.disconnect() }
+        inAppPort = null
+        _inApp.value = null
+    }
+
     fun saveImage(url: String) = WebShare.saveImage(context, url)
 
     fun shareImage(url: String) = WebShare.shareImage(context, url)
@@ -492,11 +668,16 @@ class WebEngine(
     // ----------------------------------------------------------- lifecycle
 
     fun onHostStarted() {
-        main.post { current().session.setActive(true) }
+        main.post {
+            if (_inApp.value != null) inAppSession?.setActive(true) else current().session.setActive(true)
+        }
     }
 
     fun onHostStopped() {
-        main.post { current().session.setActive(false) }
+        main.post {
+            inAppSession?.setActive(false)
+            current().session.setActive(false)
+        }
     }
 
     fun onHostDestroyed() {
@@ -510,6 +691,8 @@ class WebEngine(
             }
             slots.clear()
             activeSlot = null
+            runCatching { inAppSession?.close() }
+            inAppSession = null
             runCatching { blockPort?.disconnect() }
             blockPort = null
         }
@@ -537,12 +720,49 @@ class WebEngine(
             result.complete(prompt.dismiss())
             return
         }
+        val local = ArrayList<Uri>()
         for (u in uris) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (u.scheme == "file") {
+                local.add(u)
+            } else {
+                copyToPickCache(u, prompt.mimeTypes)?.let { local.add(Uri.fromFile(it)) }
             }
         }
-        result.complete(prompt.confirm(context, uris.toTypedArray()))
+        if (local.isEmpty()) {
+            result.complete(prompt.dismiss())
+            return
+        }
+        result.complete(prompt.confirm(context, local.toTypedArray()))
+    }
+
+    /**
+     * GeckoView's own file-prompt resolver only understands raw document and
+     * `_data` paths, so picks from MediaStore/Downloads providers (the default
+     * "Recent" tab in DocumentsUI) come back as null and the page gets
+     * "Unrecognized path". Copying the stream into app cache gives the engine a
+     * real file it can always read.
+     */
+    private fun copyToPickCache(uri: Uri, mimeTypes: Array<out String>?): java.io.File? {
+        return runCatching {
+            val resolver = context.contentResolver
+            val mime = resolver.getType(uri)
+                ?: mimeTypes?.firstOrNull()
+                ?: "application/octet-stream"
+            val ext = android.webkit.MimeTypeMap.getSingleton()
+                .getExtensionFromMimeType(mime)
+                ?.takeIf { it.isNotBlank() }
+                ?: "bin"
+            val dir = java.io.File(context.cacheDir, "picks").apply { mkdirs() }
+            val out = java.io.File(dir, "pick_${System.currentTimeMillis()}_${dir.list()?.size ?: 0}.$ext")
+            resolver.openInputStream(uri)?.use { input ->
+                out.outputStream().use { output -> input.copyTo(output) }
+            } ?: return null
+            if (out.length() <= 0L) {
+                out.delete()
+                return null
+            }
+            out
+        }.getOrNull()
     }
 
     /** Called by the Activity when a runtime permission request returns. */
@@ -553,6 +773,20 @@ class WebEngine(
     }
 
     // ------------------------------------------------------------- internals
+
+    private fun vibrate(ms: Long) {
+        val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)
+                ?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        } ?: return
+        if (!vib.hasVibrator()) return
+        runCatching {
+            vib.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+    }
 
     private fun openExternal(url: String) {
         runCatching {
@@ -565,6 +799,156 @@ class WebEngine(
     /** Leave the page's full-screen element; the page is told via the browser. */
     fun closeFullscreen() {
         main.post { runCatching { current().session.exitFullScreen() } }
+    }
+
+    // ------------------------------------------------------ overlay delegates
+
+    private inner class InAppContent : GeckoSession.ContentDelegate {
+
+        override fun onTitleChange(session: GeckoSession, title: String?) {
+            _inApp.value = _inApp.value?.copy(title = title.orEmpty())
+        }
+
+        override fun onCrash(session: GeckoSession) {
+            _inApp.value = _inApp.value?.copy(loading = false)
+        }
+    }
+
+    private inner class InAppProgress : GeckoSession.ProgressDelegate {
+
+        override fun onPageStart(session: GeckoSession, url: String) {
+            _inApp.value = _inApp.value?.copy(url = url, loading = true, progress = 0)
+        }
+
+        override fun onPageStop(session: GeckoSession, success: Boolean) {
+            _inApp.value = _inApp.value?.copy(
+                loading = false,
+                progress = if (success) 100 else 0,
+            )
+        }
+
+        override fun onProgressChange(session: GeckoSession, progress: Int) {
+            _inApp.value = _inApp.value?.copy(progress = progress, loading = progress < 100)
+        }
+
+        override fun onSessionStateChange(session: GeckoSession, state: GeckoSession.SessionState) {}
+    }
+
+    /**
+     * The overlay page's content-script port. It only gets settings and an
+     * optional one-shot command (e.g. click desktop "Create") — reports from
+     * the overlay must never touch the active account's state.
+     */
+    private inner class InAppMessages : WebExtension.MessageDelegate {
+
+        override fun onConnect(port: WebExtension.Port) {
+            if (port.sender.environmentType == WebExtension.MessageSender.ENV_TYPE_EXTENSION) return
+            main.post {
+                // The desktop page can have several matching frames, each with
+                // its own relay port. Never disconnect one for another; only the
+                // top frame is allowed to own commands and pending actions.
+                port.setDelegate(object : WebExtension.PortDelegate {
+                    override fun onPortMessage(message: Any, p: WebExtension.Port) {
+                        val obj = when (message) {
+                            is JSONObject -> message
+                            is String -> runCatching { JSONObject(message) }.getOrNull()
+                            else -> null
+                        } ?: return
+                        val payload = obj.optString("payload")
+                        val inner = runCatching { JSONObject(payload) }.getOrNull() ?: return
+                        if (inner.optString("type") != "ready") return
+                        if (inner.optInt("top", 0) != 1) return
+                        main.post {
+                            if (inAppPort !== null && inAppPort !== p) {
+                                runCatching { inAppPort?.disconnect() }
+                            }
+                            inAppPort = p
+                            sendInAppSettings(p)
+                            inAppPendingCmd?.let { cmd ->
+                                inAppPendingCmd = null
+                                runCatching {
+                                    p.postMessage(
+                                        JSONObject().apply {
+                                            put("cmd", cmd)
+                                            put("arg", JSONObject.NULL)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    override fun onDisconnect(p: WebExtension.Port) {
+                        main.post { if (inAppPort === p) inAppPort = null }
+                    }
+                })
+                sendInAppSettings(port)
+            }
+        }
+    }
+
+    private fun sendInAppSettings(p: WebExtension.Port) {
+        runCatching {
+            p.postMessage(
+                JSONObject().apply {
+                    put("cmd", "settings")
+                    put("arg", JSONObject(settingsCache))
+                },
+            )
+        }
+    }
+
+    private inner class InAppNavigation : GeckoSession.NavigationDelegate {
+
+        override fun onLocationChange(
+            session: GeckoSession,
+            url: String?,
+            perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+            hasUserGesture: Boolean,
+        ) {
+            _inApp.value = _inApp.value?.copy(url = url.orEmpty())
+        }
+
+        override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+            _inApp.value = _inApp.value?.copy(canBack = canGoBack)
+        }
+
+        override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {}
+
+        override fun onLoadRequest(
+            session: GeckoSession,
+            request: GeckoSession.NavigationDelegate.LoadRequest,
+        ): GeckoResult<AllowOrDeny>? {
+            val uri = request.uri
+            val scheme = uri.substringBefore(':').lowercase()
+            if (scheme == "instagram" || scheme == "intent" || scheme == "market") {
+                return GeckoResult.deny()
+            }
+            if (scheme != "http" && scheme != "https" && scheme !in SKIP_SCHEMES) {
+                return if (scheme in NON_WEB_SCHEMES) {
+                    openExternal(uri)
+                    GeckoResult.deny()
+                } else {
+                    null
+                }
+            }
+            // A link that insists on a new window still belongs to this overlay.
+            if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
+                main.post { session.loadUri(uri) }
+                return GeckoResult.deny()
+            }
+            return null
+        }
+
+        override fun onSubframeLoadRequest(
+            session: GeckoSession,
+            request: GeckoSession.NavigationDelegate.LoadRequest,
+        ): GeckoResult<AllowOrDeny>? {
+            val scheme = request.uri.substringBefore(':').lowercase()
+            if (scheme == "http" || scheme == "https") return null
+            if (scheme in SKIP_SCHEMES) return null
+            return GeckoResult.deny()
+        }
     }
 
     private inner class EngineContent(private val slot: Slot) : GeckoSession.ContentDelegate {
@@ -600,6 +984,7 @@ class WebEngine(
                 null
             }
             if (link.isNullOrBlank() && image.isNullOrBlank()) return
+            vibrate(15L)
             _contextTarget.value = ContextTarget(
                 link = link?.takeIf { it.isNotBlank() },
                 image = image?.takeIf { it.isNotBlank() },
@@ -617,6 +1002,7 @@ class WebEngine(
             _url.value = url
             _loading.value = true
             _pageReady.value = false
+            _mediaPlaying.value = false
         }
 
         override fun onPageStop(session: GeckoSession, success: Boolean) {
@@ -668,6 +1054,30 @@ class WebEngine(
             if (scheme == "instagram" || scheme == "intent" || scheme == "market") {
                 return GeckoResult.deny()
             }
+            // Outbound link shim: route straight to the destination instead of
+            // letting the main view sit on l.instagram.com's blank interstitial.
+            Urls.unwrapLink(uri)?.let { target ->
+                if (Urls.isCaptcha(target) || Urls.isSignIn(target)) {
+                    main.post { session.loadUri(target) }
+                } else if (Urls.isExternal(target)) {
+                    if (settings.current.openExternalLinks) openExternal(target)
+                    else main.post { openInAppNow(target, desktop = false) }
+                } else {
+                    main.post { session.loadUri(target) }
+                }
+                return GeckoResult.deny()
+            }
+            // Instagram's singular /reel/<code>/ link is its mobile "post"
+            // layout: a capped video box with the like row underneath. The
+            // plural /reels/<code>/ route is the real player — fullscreen,
+            // autoplaying, vertical swipe to the next reel. Reels belong in
+            // the player no matter how the link was reached (grid tap, DM,
+            // shared link, refresh).
+            REEL_LINK.matchEntire(uri)?.let { match ->
+                val viewer = "https://www.instagram.com/reels/${match.groupValues[1]}/"
+                main.post { session.loadUri(viewer) }
+                return GeckoResult.deny()
+            }
             if (scheme != "http" && scheme != "https" && scheme !in SKIP_SCHEMES) {
                 return if (scheme in NON_WEB_SCHEMES) {
                     openExternal(uri)
@@ -677,18 +1087,28 @@ class WebEngine(
                 }
             }
             // Popups cannot get their own view here, so auth/captcha helpers
-            // (and everything when external links are off) load in this one.
+            // stay in this one. Everything else that opens a window follows the
+            // same in-app/system-browser split as a normal tap.
             if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                if (Urls.isInternal(uri) || Urls.isCaptcha(uri) || !settings.current.openExternalLinks) {
+                if (Urls.isInternal(uri) || Urls.isCaptcha(uri) || Urls.isSignIn(uri)) {
                     main.post { session.loadUri(uri) }
+                    return GeckoResult.deny()
+                }
+                if (Urls.isExternal(uri)) {
+                    if (settings.current.openExternalLinks) openExternal(uri)
+                    else main.post { openInAppNow(uri, desktop = false) }
                     return GeckoResult.deny()
                 }
             }
             // Captcha widgets and social-login helpers must stay in this view,
             // whether they load as a top-level page, an iframe or a popup.
             if (Urls.isCaptcha(uri)) return null
-            if (Urls.isExternal(uri) && settings.current.openExternalLinks) {
-                openExternal(uri)
+            if (Urls.isSignIn(uri)) return null
+            if (Urls.isExternal(uri)) {
+                // Instagram's own app opens links in an in-app browser by
+                // default; the setting pulls the system browser forward instead.
+                if (settings.current.openExternalLinks) openExternal(uri)
+                else main.post { openInAppNow(uri, desktop = false) }
                 return GeckoResult.deny()
             }
             // Ad/tracker hosts are cancelled by the extension's webRequest
@@ -942,5 +1362,14 @@ class WebEngine(
 
         /** Schemes GeckoView should resolve itself, never hand to the OS. */
         private val SKIP_SCHEMES = setOf("about", "data", "blob", "javascript", "file", "resource")
+
+        /**
+         * Instagram's singular reel URL (`/reel/<code>/`, optionally behind the
+         * creator's username). Rewritten to the plural viewer route.
+         */
+        private val REEL_LINK = Regex(
+            """https?://(?:www\.)?instagram\.com(?:/[^/?#]+)?/reel/([A-Za-z0-9_-]+)/?(?:[?#].*)?$""",
+            RegexOption.IGNORE_CASE,
+        )
     }
 }
