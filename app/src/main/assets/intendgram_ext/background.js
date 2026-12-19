@@ -37,8 +37,8 @@ var BLOCKED_HOSTS = [
   "firebaselogging-pa.googleapis.com",
 
   /* --- Meta audience / pixel (off-Instagram endpoints only) --- */
-  "connect.facebook.net",
-  "graph.facebook.com",
+  /* connect.facebook.net and graph.facebook.com stay allowed: Meta's login
+     and captcha flows use them, and blocking facebook.* hosts breaks auth. */
   "pixel.facebook.com",
   "an.facebook.com",
   "atlassolutions.com",

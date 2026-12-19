@@ -20,8 +20,8 @@ env:
   # The APK assertions compare the packaged manifest against these values, so a
   # version bump that misses either app/build.gradle.kts or this file fails the
   # build instead of shipping a mislabelled artifact. Keep the two in step.
-  INTENDGRAM_VERSION_NAME: "0.2.0"
-  INTENDGRAM_VERSION_CODE: "5"
+  INTENDGRAM_VERSION_NAME: "0.2.1"
+  INTENDGRAM_VERSION_CODE: "6"
 
 jobs:
   android:

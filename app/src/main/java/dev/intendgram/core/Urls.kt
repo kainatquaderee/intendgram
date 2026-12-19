@@ -52,6 +52,35 @@ object Urls {
     fun isExternal(url: String): Boolean = isHttp(url) && !isInternal(url)
 
     /**
+     * Human-verification widgets (reCAPTCHA, hCaptcha, Arkose/FunCaptcha) are
+     * third-party frames or popups that only work if they stay inside the view.
+     * Sending them to a browser breaks sign-in and account challenges.
+     */
+    val CAPTCHA_HOSTS = listOf(
+        "recaptcha.net",
+        "hcaptcha.com",
+        "arkoselabs.com",
+        "funcaptcha.com",
+    )
+
+    /**
+     * True when [url] belongs to a captcha/anti-bot provider. Google's
+     * reCAPTCHA lives under google.com paths starting with `/recaptcha`, so a
+     * plain google.com search link is still treated as external.
+     */
+    fun isCaptcha(url: String): Boolean {
+        if (!isHttp(url)) return false
+        val host = host(url)
+        if (CAPTCHA_HOSTS.any { host == it || host.endsWith(".$it") }) return true
+        if (host == "google.com" || host.endsWith(".google.com")) {
+            val path = url.substringAfter("://", "").substringAfter('/', "")
+                .substringBefore('?').substringBefore('#').lowercase()
+            return path == "recaptcha" || path.startsWith("recaptcha/")
+        }
+        return false
+    }
+
+    /**
      * True when [url] is a site root — no path, or just "/". The header shows its
      * wordmark there (the feed) and a back arrow everywhere else, the same
      * title/up-button swap a native app makes.

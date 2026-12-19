@@ -113,7 +113,7 @@ MainActivity ─▶ IntendgramRoot (Compose chrome)
 - **Do NOT block `facebook.com` / `fbcdn.net` / `facebook.net`** or `instagram.*.fna.fbcdn.net`
   — Instagram web uses Meta infra for assets and login; blanket-blocking breaks the feed and
   login. `background.js` blocks third-party ad/tracker hosts (host set kept byte-identical to
-  the deleted `assets/adblock_hosts.txt`, 134 hosts) plus Instagram's own telemetry paths
+  the deleted `assets/adblock_hosts.txt`, 132 hosts) plus Instagram's own telemetry paths
   (`/ajax/bz`, `/logging_client_events`, `/api/v1/logging`). Under GeckoView a blocked request
   is just `{cancel: true}` from the `webRequest` listener — there is no synthetic response to
   fake (the WebView build's empty-HTTP-200-echoing-`Origin` trick is gone; returning nothing

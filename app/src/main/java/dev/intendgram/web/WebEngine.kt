@@ -393,6 +393,17 @@ class WebEngine(
                     null // about:, data:, blob: — the view's business
                 }
             }
+            // Popups cannot get their own view here, so auth/captcha helpers
+            // (and everything when external links are off) load in this one.
+            if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
+                if (Urls.isInternal(uri) || Urls.isCaptcha(uri) || !settings.current.openExternalLinks) {
+                    main.post { session.loadUri(uri) }
+                    return GeckoResult.deny()
+                }
+            }
+            // Captcha widgets and social-login helpers must stay in this view,
+            // whether they load as a top-level page, an iframe or a popup.
+            if (Urls.isCaptcha(uri)) return null
             if (Urls.isExternal(uri) && settings.current.openExternalLinks) {
                 openExternal(uri)
                 return GeckoResult.deny()
@@ -405,7 +416,16 @@ class WebEngine(
         override fun onSubframeLoadRequest(
             session: GeckoSession,
             request: GeckoSession.NavigationDelegate.LoadRequest,
-        ): GeckoResult<AllowOrDeny>? = onLoadRequest(session, request)
+        ): GeckoResult<AllowOrDeny>? {
+            val scheme = request.uri.substringBefore(':').lowercase()
+            // A subframe must never launch another app or a browser. Captcha
+            // checkbox/challenge frames and OAuth embeds live on third-party
+            // hosts; let http(s) frames render in place and only veto OS/app
+            // handoff schemes.
+            if (scheme == "http" || scheme == "https") return null
+            if (scheme in SKIP_SCHEMES) return null
+            return GeckoResult.deny()
+        }
     }
 
     private inner class EnginePermissions : GeckoSession.PermissionDelegate {

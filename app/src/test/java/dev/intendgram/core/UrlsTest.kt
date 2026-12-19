@@ -35,6 +35,17 @@ class UrlsTest {
     }
 
     @Test
+    fun captchaProvidersAreDetected() {
+        assertTrue(Urls.isCaptcha("https://www.google.com/recaptcha/api2/anchor?k=x"))
+        assertTrue(Urls.isCaptcha("https://www.google.com/recaptcha/enterprise/bframe?k=x"))
+        assertTrue(Urls.isCaptcha("https://www.recaptcha.net/recaptcha/api2/anchor"))
+        assertTrue(Urls.isCaptcha("https://hcaptcha.com/checkcaptcha/abc"))
+        assertFalse(Urls.isCaptcha("https://www.google.com/search?q=x"))
+        assertFalse(Urls.isCaptcha("https://www.instagram.com/"))
+        assertFalse(Urls.isCaptcha("about:blank"))
+    }
+
+    @Test
     fun nonWebSchemesAreNotExternal() {
         // Left to the engine view, not sent to a browser here (WebEngine decides).
         assertTrue(Urls.isInternal("about:blank"))

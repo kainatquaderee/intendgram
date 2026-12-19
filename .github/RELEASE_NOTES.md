@@ -1,8 +1,18 @@
-# Intendgram 0.2.0
+# Intendgram 0.2.1
 
 Instagram in a fast, ad-free Android shell.
 
-## What's new in 0.2.0
+## What's new in 0.2.1
+
+- **Sign-in captcha works in-app again.** Instagram's reCAPTCHA widget renders
+  inside GeckoView instead of being bounced to the external browser. Subframes
+  (captcha checkboxes, OAuth embeds) are never sent to another app or the system
+  browser anymore; captcha popups load in the same view.
+- **Meta login/captcha endpoints unblocked.** `connect.facebook.net` and
+  `graph.facebook.com` were removed from the host blocklist so Meta auth and
+  captcha flows can load normally.
+
+## 0.2.0
 
 - **A new engine: Mozilla GeckoView.** Intendgram no longer rides on the system
   WebView. It ships Mozilla's GeckoView engine — the same engine behind Firefox
@@ -37,7 +47,7 @@ browser store.
 ## Install
 
 ```sh
-adb install -r Intendgram-v0.2.0.apk
+adb install -r Intendgram-v0.2.1.apk
 ```
 
 Android 8.0 (SDK 26) or newer. One universal APK — every architecture, ~244 MB,
