@@ -20,8 +20,8 @@ env:
   # The APK assertions compare the packaged manifest against these values, so a
   # version bump that misses either app/build.gradle.kts or this file fails the
   # build instead of shipping a mislabelled artifact. Keep the two in step.
-  INTENDGRAM_VERSION_NAME: "0.1.3"
-  INTENDGRAM_VERSION_CODE: "4"
+  INTENDGRAM_VERSION_NAME: "0.2.0"
+  INTENDGRAM_VERSION_CODE: "5"
 
 jobs:
   android:
@@ -53,9 +53,9 @@ jobs:
           if [ -z "$sdkmanager_bin" ]; then
             sdkmanager_bin="$(find "$sdk_root/cmdline-tools" -maxdepth 3 -name sdkmanager -type f | sort | tail -1)"
           fi
-          if [ ! -d "$sdk_root/platforms/android-35" ] || [ ! -d "$sdk_root/build-tools/35.0.0" ]; then
+          if [ ! -d "$sdk_root/platforms/android-36" ] || [ ! -d "$sdk_root/build-tools/36.0.0" ]; then
             yes | "$sdkmanager_bin" --licenses > /dev/null || true
-            yes | "$sdkmanager_bin" "platforms;android-35" "build-tools;35.0.0" "platform-tools" > /dev/null
+            yes | "$sdkmanager_bin" "platforms;android-36" "build-tools;36.0.0" "platform-tools" > /dev/null
           fi
 
       - name: Set up Gradle
@@ -147,8 +147,8 @@ jobs:
                   fail(f"debug: versionCode is {code}, expected {want_code}")
               if name != want_name:
                   fail(f"debug: versionName is {name}, expected {want_name}")
-              if extract != "false":
-                  fail(f"debug: extractNativeLibs is {extract}, expected false")
+              if extract != "true":
+                  fail(f"debug: extractNativeLibs is {extract}, expected true (GeckoView loads libxul.so from disk)")
 
               aligned = subprocess.run(
                   [zipalign, "-c", "-P", "16", "4", apk], capture_output=True, text=True)
@@ -216,8 +216,8 @@ jobs:
                   fail(f"release: versionCode is {code}, expected {want_code}")
               if name != want_name:
                   fail(f"release: versionName is {name}, expected {want_name}")
-              if extract != "false":
-                  fail(f"release: extractNativeLibs is {extract}, expected false")
+              if extract != "true":
+                  fail(f"release: extractNativeLibs is {extract}, expected true (GeckoView loads libxul.so from disk)")
 
               aligned = subprocess.run(
                   [zipalign, "-c", "-P", "16", "4", apk], capture_output=True, text=True)
@@ -299,8 +299,8 @@ jobs:
           generate_release_notes: true
           body: |
             Intendgram ${{ env.INTENDGRAM_VERSION_NAME }} — Instagram in a fast,
-            ad-free Android shell: the real instagram.com in Android's WebView with
-            a host-level ad and tracker blocker, feed-post filtering, and one clean
+            ad-free Android shell: the real instagram.com in Mozilla's GeckoView engine
+            with a host-level ad and tracker blocker, feed-post filtering, and one clean
             native header.
 
             **${{ steps.assets.outputs.apk }}** is signed with the Intendgram release

@@ -10,7 +10,7 @@ object Urls {
     const val HOME = "https://www.instagram.com/"
 
     /**
-     * Hosts the app keeps inside the WebView. Instagram proper, plus the Meta
+     * Hosts the app keeps inside its own engine view. Instagram proper, plus the Meta
      * hosts its "log in with Facebook" flow and CDN assets bounce through — those
      * must NOT be treated as external, or tapping them would fling the user into
      * a browser mid-login.

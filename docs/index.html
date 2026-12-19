@@ -6,7 +6,7 @@
     <title>Intendgram — Instagram in a fast, ad-free shell</title>
     <meta
       name="description"
-      content="Intendgram wraps instagram.com in Android's WebView and adds an ad and tracker blocker, feed-post filtering and one clean native header. No ads, no bloat, no app-store nags."
+      content="Intendgram wraps instagram.com in Mozilla's GeckoView engine and adds an ad and tracker blocker, feed-post filtering and one clean native header. No ads, no bloat, no app-store nags."
     />
     <meta name="theme-color" content="#0a0a0c" />
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
@@ -46,11 +46,11 @@
             </svg>
           </div>
 
-          <div class="badge"><span class="dot"></span> v0.1.3 · Android 8.0+</div>
+          <div class="badge"><span class="dot"></span> v0.2.0 · Android 8.0+</div>
 
           <h1>Instagram, <em>without the noise.</em></h1>
           <p class="lede">
-            Intendgram runs the real instagram.com inside Android's WebView, then adds a
+            Intendgram runs the real instagram.com inside Mozilla's GeckoView engine, then adds a
             host-level ad blocker, feed-post filtering, and a single clean header of its own.
             No ads, no trackers, no app-store nags — just the feed.
           </p>
@@ -63,7 +63,7 @@
           </div>
 
           <p class="meta">
-            One universal APK · ~10 MB · signed, 16 KB page aligned
+            One universal APK · ~244 MB · signed, 16 KB page aligned
           </p>
         </div>
       </section>
@@ -86,7 +86,7 @@
               <h3>Sponsored posts removed</h3>
               <p>
                 "Sponsored" and paid-partnership posts, and "Suggested for you" filler, are
-                removed inside the feed where host blocking can't reach them.
+                stripped from the feed's own data as it arrives, before they ever render.
               </p>
             </div>
             <div class="card">
@@ -101,8 +101,9 @@
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>
               <h3>Built to be fast</h3>
               <p>
-                One WebView for the whole process, disk caching, offscreen rasterisation and
-                a lean dependency set. Nothing to warm up twice.
+                A single GeckoView for the whole process, disk caching, and an independent
+                engine — Mozilla's, not the one the system ships — so playback and
+                privacy behave the same on every device.
               </p>
             </div>
             <div class="card">
@@ -133,7 +134,7 @@
             <div class="card">
               <h3>Hosts, stopped cold</h3>
               <ul class="check">
-                <li><b>Third-party ad &amp; tracker hosts</b> — rejected before a request leaves the WebView.</li>
+                <li><b>Third-party ad &amp; tracker hosts</b> — rejected before a request leaves the browser engine.</li>
                 <li><b>Instagram's own telemetry paths</b> — beacon and logging endpoints dropped.</li>
                 <li><b>Meta infrastructure is never touched</b> — login, feed and media still work.</li>
               </ul>
@@ -149,8 +150,8 @@
           </div>
           <div class="note">
             Ads inside Instagram's feed are served by Instagram itself, so they can't be
-            blocked by host. Those are filtered in the page instead — a small script that
-            looks for the exact labels Instagram uses.
+            blocked by host. Instead the feed's own response data is filtered as it loads,
+            so sponsored and suggested posts are gone before they render.
           </div>
         </div>
       </section>
@@ -170,12 +171,12 @@
             </li>
             <li>
               <b>Open Intendgram and log in</b> to Instagram. You log in on Instagram's own
-              page; the session is kept in the app's WebView cookie store.
+              page; the session is kept in the app's private browser store.
             </li>
           </ol>
           <div style="margin-top: 18px">
             <pre><code># or, from a computer with adb:
-adb install -r Intendgram-v0.1.3.apk</code></pre>
+adb install -r Intendgram-v0.2.0.apk</code></pre>
           </div>
         </div>
       </section>
@@ -196,15 +197,16 @@ adb install -r Intendgram-v0.1.3.apk</code></pre>
               <h3>Is this the Instagram app?</h3>
               <p>
                 No. Intendgram is an independent client that runs the Instagram website in
-                the browser engine built into Android. It is not affiliated with Instagram or
-                Meta.
+                Mozilla's GeckoView engine, the same engine behind Firefox for Android. It is
+                not affiliated with Instagram or Meta.
               </p>
             </div>
             <div class="card">
               <h3>Where does my data go?</h3>
               <p>
                 Nowhere new. Everything loads straight from instagram.com into the app's own
-                WebView. Intendgram has no server, no analytics and no account of its own.
+                private browser session. Intendgram has no server, no analytics and no account
+                of its own.
               </p>
             </div>
             <div class="card">

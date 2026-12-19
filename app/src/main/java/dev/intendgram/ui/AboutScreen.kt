@@ -47,10 +47,10 @@ fun AboutScreen() {
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            "Intendgram wraps the Instagram website in your device's WebView and adds a small " +
-                "native layer around it: an ad and tracker blocker, feed-post filtering, and a " +
-                "single clean header. The page itself is unchanged — you log in as you normally " +
-                "would, and Instagram works exactly as it does in a browser.",
+            "Intendgram wraps the Instagram website in Mozilla's GeckoView engine and adds a " +
+                "small native layer around it: an ad and tracker blocker, feed-post filtering, " +
+                "and a single clean header. The page itself is unchanged — you log in as you " +
+                "normally would, and Instagram works exactly as it does in a browser.",
             style = MaterialTheme.typography.bodyMedium,
             color = IGPalette.Muted,
         )
@@ -65,8 +65,8 @@ fun AboutScreen() {
         Text(
             "· Third-party ad, tracker and analytics hosts are blocked before they load.\n" +
                 "· \"Sponsored\" and paid-partnership posts, and \"Suggested for you\" filler, are " +
-                "removed inside the feed. These come from Instagram itself, so they cannot be " +
-                "blocked by host.",
+                "stripped from the feed's own data before they render. They come from Instagram " +
+                "itself, so they cannot be blocked by host.",
             style = MaterialTheme.typography.bodyMedium,
             color = IGPalette.Muted,
         )

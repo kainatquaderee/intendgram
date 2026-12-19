@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
 plugins {
@@ -39,14 +40,14 @@ val releaseSigning: Signing = run {
 
 android {
     namespace = "dev.intendgram"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "dev.intendgram"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
+        targetSdk = 36
+        versionCode = 5
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -95,10 +96,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -110,6 +107,11 @@ android {
     }
 
     packaging {
+        // GeckoView ships its native engine (libxul.so); it wants the extracted
+        // (legacy) layout so the .so files are unpacked on install and dlopen'd.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources {
             excludes += setOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
@@ -121,19 +123,32 @@ android {
     }
 }
 
+// The latest GeckoView whose AAR metadata still allows compileSdk 36 (GeckoView
+// 154+ declares minCompileSdk 37, which needs AGP 9 / Gradle 9). Kotlin 2.4 is
+// required because GeckoView pulls kotlin-stdlib 2.3/2.4 transitively.
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
+    }
+}
+
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    // androidx ceiling for AGP 8.13 / compileSdk 36: Compose 1.11.x, core 1.18,
+    // lifecycle 2.10, activity 1.12. One bump past these demands AGP 9.1 + SDK 37.
+    implementation(platform("androidx.compose:compose-bom:2026.06.01"))
+    implementation("androidx.core:core-ktx:1.18.0")
+    implementation("androidx.activity:activity-compose:1.12.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    implementation("androidx.webkit:webkit:1.12.1")
+    // The engine. Universal (all-ABI) build; it brings its own Gecko media stack
+    // (androidx.media3 / ExoPlayer) with software H.264 fallback.
+    implementation("org.mozilla.geckoview:geckoview:153.0.20260810162159")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

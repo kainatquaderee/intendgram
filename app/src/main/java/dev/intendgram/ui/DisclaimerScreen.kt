@@ -132,9 +132,9 @@ fun DisclaimerBlock() {
         )
         Point(
             "Browser-based",
-            "Intendgram shows the real instagram.com inside the browser engine built " +
-                "into your device. The page, your login and your feed all come from " +
-                "Instagram itself.",
+            "Intendgram shows the real instagram.com inside Mozilla's GeckoView browser " +
+                "engine, bundled with the app. The page, your login and your feed all come " +
+                "from Instagram itself.",
         )
         Point(
             "No servers of ours",

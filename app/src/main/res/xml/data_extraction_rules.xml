@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Nothing is backed up or transferred. The app's only state is an Instagram
-    session in the WebView's cookie/storage jar, and carrying that to another
+    Nothing is backed up or transferred. The app's only state is the Instagram
+    session in the engine's own cookie/storage store, and carrying that to another
     device is not something we want to do silently. allowBackup=false already
     covers older releases; these rules cover Android 12+.
 -->

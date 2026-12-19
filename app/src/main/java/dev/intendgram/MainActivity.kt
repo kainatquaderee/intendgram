@@ -34,7 +34,6 @@ class MainActivity : ComponentActivity() {
                 IntendgramRoot(
                     engine = app.engine,
                     settings = app.settings,
-                    adBlocker = app.adBlocker,
                 )
             }
         }

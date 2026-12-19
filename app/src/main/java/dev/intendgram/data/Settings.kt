@@ -7,11 +7,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * User-facing knobs. Mirrored into the page through [dev.intendgram.web.WebEngine.settingsJson]
- * every time they change, so the injected script can honour them without a reload.
+ * User-facing knobs. Pushed to the page over the bundled extension's native port
+ * every time they change, so the page script can honour them without a reload.
  */
 data class AppSettings(
-    /** Master switch for the host blacklist in `shouldInterceptRequest`. */
+    /** Master switch for the host blacklist in the extension's `webRequest` listener. */
     val adBlockEnabled: Boolean = true,
     /** Hide feed posts whose header reads "Sponsored" / "Paid partnership". */
     val hideSponsored: Boolean = true,

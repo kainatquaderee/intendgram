@@ -2,14 +2,14 @@
 
 Instagram in a fast, ad-free Android shell.
 
-Intendgram runs the real **instagram.com** inside Android's `WebView` and adds a
+Intendgram runs the real **instagram.com** inside Mozilla's **GeckoView** engine and adds a
 small native layer around it:
 
 - **A host-level ad & tracker blocker** — third-party ad, analytics and tracking
   hosts are rejected before they load, plus Instagram's own telemetry paths.
 - **Feed-post filtering** — "Sponsored" and paid-partnership posts, and
-  "Suggested for you" filler, are removed inside the feed (where host blocking
-  can't reach them).
+  "Suggested for you" filler, are stripped from the feed's own data as it
+  arrives (where host blocking can't reach them).
 - **One clean header** — a slim native bar (back / forward / refresh / home /
   menu) replaces Instagram's own, so there is a single header and it is ours.
 - **No app nags** — "Open in app", "Get the app" and Play/App-Store deep links
@@ -26,7 +26,7 @@ Not affiliated with Instagram or Meta Platforms, Inc.
 | | |
 |---|---|
 | Ad & tracker blocking | Blacklist of third-party ad/tracker hosts, served from the app. |
-| Sponsored-post removal | Exact-label match on the feed's sponsored/suggested posts. |
+| Sponsored-post removal | Sponsored/suggested posts stripped from the feed data before they render. |
 | Native header | Back, forward, refresh, home, menu — and a live progress bar. |
 | Settings | Per-toggle blocking, chrome hiding, keep-screen-on, external links. |
 | Deep links | Opens Instagram links from anywhere; receives shared text. |
@@ -39,15 +39,16 @@ Grab the APK from the [releases page](https://github.com/kainatquaderee/intendgr
 and install it, or:
 
 ```sh
-adb install -r Intendgram-v0.1.3.apk
+adb install -r Intendgram-v0.2.0.apk
 ```
 
-Android 8.0 (SDK 26) or newer. Then open the app and log in to Instagram on
-Instagram's own page.
+Android 8.0 (SDK 26) or newer. The APK is universal (~244 MB): the GeckoView
+engine is bundled inside it, so every architecture is covered by one download.
+Then open the app and log in to Instagram on Instagram's own page.
 
 ## Build
 
-Requires JDK 17+, the Android SDK (platform 35, build-tools 35.0.0), and points
+Requires JDK 17+, the Android SDK (**platform 36**, build-tools 36.0.0), and points
 at it through `local.properties` (`sdk.dir=…`).
 
 ```sh
@@ -87,28 +88,35 @@ Scheme v2 and v3.
 MainActivity ──▶ IntendgramRoot (Compose chrome)
                      │
                      ▼
-                 WebEngine ── WebView ──▶ instagram.com
-                     │  ├── shouldInterceptRequest ──▶ AdBlocker
-                     │  ├── document-start script ──▶ assets/intendgram.js
-                     │  └── JavascriptInterface ◀── Intendgram.post(...)
+                 WebEngine ── GeckoView ──▶ instagram.com
+                     │  ├── bundled WebExtension ──▶ webRequest host blocking
+                     │  ├── content script (MAIN world) ──▶ feed-data filtering
+                     │  └── native messaging ◀── page → host bridge
 ```
 
 - **`core/Urls.kt`** — URL predicates and deep-link extraction. Pure, unit-tested.
 - **`data/Settings.kt`** — `AppSettings` + a `StateFlow`-backed store.
-- **`web/AdBlocker.kt`** — host/path blocking, empty-200 responses.
-- **`web/WebEngine.kt`** — the one long-lived `WebView`, nav state, the bridge.
-- **`web/WebBridge.kt`** — the page → host channel.
-- **`assets/intendgram.js`** — sponsored/suggested/app-promo hiding in the page.
+- **`web/WebEngine.kt`** — the one long-lived `GeckoView` and `GeckoSession`, the
+  navigation/bridge delegates, and the bundled extension.
+- **`assets/intendgram_ext/`** — the WebExtension that does the blocking:
+  - `background.js` — cancels requests to ad/tracker hosts and Instagram's own
+    telemetry paths (`webRequest`).
+  - `relay.js` — isolated-world content script; carries messages between the page
+    and the host.
+  - `bridge.js` + `intendgram.js` — MAIN-world content script; strips sponsored
+    and suggested posts from the feed's own response data and defuses app nags.
 - **`ui/`** — the Compose chrome, Settings and About screens.
 
-One `WebView` lives for the whole process; the activity attaches it and never
-recreates it. See `pseudo-plan/02-performance.md` for the caching notes.
+One `GeckoView` lives for the whole process, owned by the `Application`; the
+activity attaches it and never recreates it. Only the main process builds it —
+GeckoView's own content processes share `Application.onCreate`, so the app
+guards on the process name rather than forking a nested engine.
 
 ## Repo layout
 
 ```
 app/src/main/java/dev/intendgram/   Kotlin sources
-app/src/main/assets/                injected script + host blacklist
+app/src/main/assets/intendgram_ext/ bundled WebExtension (blocker + page script)
 app/src/test/                       unit tests
 docs/                               GitHub Pages site
 pseudo-plan/                        plans, notes and drafts (not shipped)

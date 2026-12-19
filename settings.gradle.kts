@@ -17,6 +17,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // GeckoView (and its media3/ExoPlayer media stack) ships from Mozilla's repo.
+        maven("https://maven.mozilla.org/maven2/")
     }
 }
 

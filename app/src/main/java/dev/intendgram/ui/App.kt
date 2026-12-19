@@ -1,10 +1,7 @@
 package dev.intendgram.ui
 
-import android.app.Activity
-import android.graphics.Color as AndroidColor
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -25,7 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
@@ -48,7 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,21 +56,19 @@ import dev.intendgram.core.Urls
 import dev.intendgram.data.SettingsStore
 import dev.intendgram.ui.settings.SettingsScreen
 import dev.intendgram.ui.theme.IGPalette
-import dev.intendgram.web.AdBlocker
 import dev.intendgram.web.WebEngine
 
 private enum class Screen { Settings, About }
 
 /**
- * The whole native shell: one slim header, the WebView, and two native screens
- * (Settings, About) that cover it. Nothing here reimplements Instagram — the
- * point is to add an ad blocker and a header, and then get out of the way.
+ * The whole native shell: one slim header, the web engine view, and two native
+ * screens (Settings, About) that cover it. Nothing here reimplements Instagram —
+ * the point is to add an ad blocker and a header, and then get out of the way.
  */
 @Composable
 fun IntendgramRoot(
     engine: WebEngine,
     settings: SettingsStore,
-    adBlocker: AdBlocker,
 ) {
     val app by settings.state.collectAsStateWithLifecycle()
     val url by engine.url.collectAsStateWithLifecycle()
@@ -92,15 +85,14 @@ fun IntendgramRoot(
     var everReady by remember { mutableStateOf(false) }
     if (pageReady) everReady = true
 
-    val context = LocalContext.current
-    val activity = context as? Activity
+    val activity = LocalActivity.current
 
     // Fullscreen hides the bars; leaving it brings them back until the OS restores us.
-    FullscreenSystemBars(active = fullscreen != null)
+    FullscreenSystemBars(active = fullscreen)
 
-    BackHandler(enabled = fullscreen != null) { engine.closeFullscreen() }
-    BackHandler(enabled = fullscreen == null && screen != null) { screen = null }
-    BackHandler(enabled = fullscreen == null && screen == null) {
+    BackHandler(enabled = fullscreen) { engine.closeFullscreen() }
+    BackHandler(enabled = !fullscreen && screen != null) { screen = null }
+    BackHandler(enabled = !fullscreen && screen == null) {
         if (canBack) engine.back() else activity?.finish()
     }
     // First run: the disclaimer must be acknowledged, so swallow back until it is.
@@ -112,27 +104,25 @@ fun IntendgramRoot(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars),
         ) {
-            TopBar(
-                url = url,
-                loading = loading,
-                progress = progress,
-                canBack = canBack,
-                canForward = canForward,
-                onBack = engine::back,
-                onForward = engine::forward,
-                onRefresh = engine::reload,
-                onHome = engine::goHome,
-                onSettings = { screen = Screen.Settings },
-                onAbout = { screen = Screen.About },
-            )
+            if (!fullscreen) {
+                TopBar(
+                    url = url,
+                    loading = loading,
+                    progress = progress,
+                    canBack = canBack,
+                    canForward = canForward,
+                    onBack = engine::back,
+                    onForward = engine::forward,
+                    onRefresh = engine::reload,
+                    onHome = engine::goHome,
+                    onSettings = { screen = Screen.Settings },
+                    onAbout = { screen = Screen.About },
+                )
+            }
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                AndroidView(factory = { engine.view }, modifier = Modifier.fillMaxSize())
+                AndroidView(factory = { engine.view(it) }, modifier = Modifier.fillMaxSize())
                 if (!everReady) Splash()
             }
-        }
-
-        fullscreen?.let { fs ->
-            FullscreenLayer(fs) { engine.closeFullscreen() }
         }
 
         when (screen) {
@@ -307,32 +297,7 @@ private fun Splash() {
     }
 }
 
-@Composable
-private fun FullscreenLayer(fs: WebEngine.Fullscreen, onClose: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(IGPalette.Canvas)) {
-        AndroidView(
-            factory = { ctx ->
-                FrameLayout(ctx).apply {
-                    setBackgroundColor(AndroidColor.BLACK)
-                    (fs.view.parent as? ViewGroup)?.removeView(fs.view)
-                    addView(
-                        fs.view,
-                        FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        ),
-                    )
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-        IconButtonBox(onClick = onClose) {
-            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = IGPalette.Text, modifier = Modifier.size(22.dp))
-        }
-    }
-}
-
-/** Full-screen native surface laid over the WebView (which stays alive below). */
+/** Full-screen native surface laid over the engine view (which stays alive below). */
 @Composable
 private fun NativeScreen(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
     Column(
@@ -348,8 +313,8 @@ private fun NativeScreen(title: String, onClose: () -> Unit, content: @Composabl
 
 @Composable
 private fun FullscreenSystemBars(active: Boolean) {
-    val view = LocalContext.current as? Activity ?: return
-    val window = view.window
+    val activity = LocalActivity.current ?: return
+    val window = activity.window
     val controller = WindowCompat.getInsetsController(window, window.decorView)
     androidx.compose.runtime.DisposableEffect(active) {
         if (active) {

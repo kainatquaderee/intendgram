@@ -36,7 +36,7 @@ class UrlsTest {
 
     @Test
     fun nonWebSchemesAreNotExternal() {
-        // Left to the WebView, not sent to a browser here (WebEngine decides).
+        // Left to the engine view, not sent to a browser here (WebEngine decides).
         assertTrue(Urls.isInternal("about:blank"))
         assertTrue(Urls.isInternal("javascript:void(0)"))
         assertTrue(Urls.isInternal("data:text/html,hello"))
