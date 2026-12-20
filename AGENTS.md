@@ -178,10 +178,13 @@ MainActivity ─▶ IntendgramRoot (Compose chrome)
 - **Ads are filtered at the data layer, in `assets/intendgram_ext/intendgram.js`** (MAIN world),
   not by hiding DOM nodes. Hiding/removing a mounted feed `<article>` poisons Instagram's
   virtualized flex column and produces a **blank feed**. Strip ads from the *data* instead.
-- Instagram fetches its feed/reels GraphQL over **XMLHttpRequest, not `fetch`**. The script
-  patches the `responseText`/`response` accessors, so it is listener-order independent.
+- The mobile build fetches its feed/reels GraphQL over **XMLHttpRequest, not `fetch`**; the
+  script patches the `responseText`/`response` accessors (listener-order independent). The
+  desktop overlay also loads data via preloaded/SSR JSON (`JSON.parse`, `__additionalDataLoaded`)
+  and possibly `fetch()`, so those are filtered too.
 - Ad locations: feed → `data.xdt_api__v1__feed__timeline__connection.edges[]`; reels →
-  `data.xdt_injected_reels_units.ad_media_items[]`. Fast-gate markers: `ad_id`, `explore_story`.
+  `data.xdt_injected_reels_units.ad_media_items[]`. Fast-gate markers: `ad_id`, `explore_story`,
+  `"ad":` (an `ad` node can appear without the other markers).
 - `intendgram.js` may use `display:none` **only** for Instagram's own top bar and app-promo
   nags — never on feed posts.
 - **Do NOT block `facebook.com` / `fbcdn.net` / `facebook.net`** or `instagram.*.fna.fbcdn.net`

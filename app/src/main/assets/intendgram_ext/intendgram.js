@@ -26,6 +26,13 @@
   };
 
   var removed = 0;
+  var origParse = JSON.parse;
+
+  function noteFiltered(changed) {
+    if (!changed) return;
+    removed++;
+    report("blocked", { count: removed });
+  }
 
   /* ------------------------------------------------------------ reporting */
 
@@ -111,17 +118,20 @@
     return changed;
   }
 
-  function filterText(t) {
-    if (typeof t !== "string") return t;
+  function hasAdMarker(t) {
     // Cheap gate: only ad-bearing payloads carry these markers.
-    if (t.indexOf("ad_id") < 0 && t.indexOf("explore_story") < 0) return t;
+    return t.indexOf("ad_id") >= 0 || t.indexOf("explore_story") >= 0 ||
+      t.indexOf('"ad":') >= 0;
+  }
+
+  function filterText(t) {
+    if (typeof t !== "string" || !hasAdMarker(t)) return t;
     var j;
-    try { j = JSON.parse(t); } catch (e) { return t; }
+    try { j = origParse(t); } catch (e) { return t; }
     var changed;
     try { changed = filterObj(j); } catch (e) { return t; }
     if (!changed) return t;
-    removed++;
-    report("blocked", { count: removed });
+    noteFiltered(true);
     try { return JSON.stringify(j); } catch (e) { return t; }
   }
 
@@ -183,8 +193,10 @@
               var o = rp.get.call(this);
               if (o && typeof o === "object" && forgettable(this.__igU)) {
                 if (this.__igFObj === undefined) {
-                  var j = JSON.parse(JSON.stringify(o));
-                  this.__igFObj = filterObj(j) ? j : o;
+                  var j = origParse(JSON.stringify(o));
+                  var ch = filterObj(j);
+                  if (ch) noteFiltered(true);
+                  this.__igFObj = ch ? j : o;
                 }
                 return this.__igFObj;
               }
@@ -195,6 +207,77 @@
         }
       });
     }
+  })();
+
+  // The desktop build also delivers data outside XHR: inline preloaded JSON
+  // (SSR / Relay payloads parsed with JSON.parse or handed to
+  // __additionalDataLoaded) and fetch(). Filter all of those at the same
+  // object level before React can mount an ad.
+  (function patchParse() {
+    if (typeof origParse !== "function") return;
+    JSON.parse = function (text) {
+      var out = origParse.apply(JSON, arguments);
+      try {
+        if (typeof text === "string" && hasAdMarker(text) &&
+            out && typeof out === "object" && filterObj(out)) {
+          noteFiltered(true);
+        }
+      } catch (e) { /* never break parsing */ }
+      return out;
+    };
+  })();
+
+  (function patchFetch() {
+    var of = window.fetch;
+    if (typeof of !== "function") return;
+    window.fetch = function (input) {
+      var url = "";
+      try {
+        url = typeof input === "string" ? input
+          : (input && typeof input.url === "string" ? input.url : String(input));
+      } catch (e) {}
+      var p = of.apply(this, arguments);
+      if (!forgettable(url) || !p || typeof p.then !== "function") return p;
+      return p.then(function (resp) {
+        try {
+          if (!resp || typeof resp.clone !== "function") return resp;
+          return resp.clone().text().then(function (t) {
+            var f = filterText(t);
+            if (f === t) return resp;
+            var r = new Response(f, {
+              status: resp.status, statusText: resp.statusText, headers: resp.headers
+            });
+            try {
+              Object.defineProperty(r, "url", { value: resp.url });
+            } catch (e) {}
+            return r;
+          }).catch(function () { return resp; });
+        } catch (e) { return resp; }
+      });
+    };
+  })();
+
+  (function hookPreload() {
+    try {
+      var cur;
+      var d = Object.getOwnPropertyDescriptor(window, "__additionalDataLoaded");
+      if (d && !d.configurable) return;
+      Object.defineProperty(window, "__additionalDataLoaded", {
+        configurable: true,
+        get: function () { return cur; },
+        set: function (fn) {
+          if (typeof fn !== "function") { cur = fn; return; }
+          cur = function (path, data) {
+            try {
+              if (data && typeof data === "object" && filterObj(data)) {
+                noteFiltered(true);
+              }
+            } catch (e) {}
+            return fn.apply(this, arguments);
+          };
+        }
+      });
+    } catch (e) { /* page may not use preloads */ }
   })();
 
   /* -------------------------------------------------- layer 2: app-promo removal */

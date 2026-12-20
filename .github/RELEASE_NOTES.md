@@ -1,8 +1,16 @@
-# Intendgram 0.2.4
+# Intendgram 0.2.5
 
 Instagram in a fast, ad-free Android shell.
 
-## What's new in 0.2.4
+## What's new in 0.2.5
+
+- **Ad-free desktop overlay** — the desktop Create/composer overlay now filters
+  sponsored posts from preloaded/SSR JSON, `fetch()` responses and parsed JSON,
+  not just XHR, so no ads appear behind the composer.
+- **More reliable cleanup** — ad edges are recognized even when they carry only
+  an `ad` node without the usual `ad_id`/`explore_story` markers.
+
+## 0.2.4
 
 - **Share photos and videos into Intendgram** — use Android's share sheet from
   any gallery or app and the Create composer opens with the media attached.
