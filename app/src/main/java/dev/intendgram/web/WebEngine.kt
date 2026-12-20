@@ -39,6 +39,14 @@ data class ContextTarget(
     val link: String?,
     val image: String?,
     val label: String?,
+    val video: String? = null,
+)
+
+/** A pending overlay request held until the bundled extension is ready. */
+private data class PendingInApp(
+    val url: String,
+    val desktop: Boolean,
+    val cmd: String?,
 )
 
 /**
@@ -96,6 +104,8 @@ class WebEngine(
     private val _mediaPlaying = MutableStateFlow(false)
     private val _contextTarget = MutableStateFlow<ContextTarget?>(null)
     private val _activeAccount = MutableStateFlow(accounts.currentId)
+    private val _activityBadge = MutableStateFlow(0)
+    private val _messageBadge = MutableStateFlow(0)
     private val _inApp = MutableStateFlow<InAppPage?>(null)
 
     /** Tracked current address (updated on pushState too, not just full loads). */
@@ -125,6 +135,10 @@ class WebEngine(
     /** The id of the account whose session is attached to the view. */
     val activeAccount: StateFlow<String> = _activeAccount.asStateFlow()
 
+    /** Unread counts reported by the active page for the header icons (0 = none). */
+    val activityBadge: StateFlow<Int> = _activityBadge.asStateFlow()
+    val messageBadge: StateFlow<Int> = _messageBadge.asStateFlow()
+
     /** Non-null while the in-app browser overlay is covering the account page. */
     val inApp: StateFlow<InAppPage?> = _inApp.asStateFlow()
 
@@ -147,6 +161,15 @@ class WebEngine(
     /** A load asked for before the extension was ready, replayed once it is. */
     private var pendingUrl: String? = null
 
+    /** An in-app overlay request asked for before the extension was ready. */
+    private var pendingInApp: PendingInApp? = null
+
+    /** Files staged by an inbound Android share, waiting for the composer file prompt. */
+    private var pendingShared: List<Uri> = emptyList()
+
+    /** Camera output file for the active file prompt, when capture was requested. */
+    private var pendingCaptureFile: java.io.File? = null
+
     /** Cached settings JSON; rebuilt only when settings actually change. */
     @Volatile
     private var settingsCache: String = json(settings.current)
@@ -158,12 +181,19 @@ class WebEngine(
     /** Set by the Activity so GeckoView can ask for runtime permissions. */
     var permissionRequest: ((Array<String>) -> Unit)? = null
 
+    /** Set by the Activity to take a photo for the composer/story flow. */
+    var cameraRequest: (() -> Unit)? = null
+
     private var pendingFilePrompt: GeckoSession.PromptDelegate.FilePrompt? = null
     private var pendingFileResult: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>? = null
     private val pendingPermissionCallbacks = mutableListOf<GeckoSession.PermissionDelegate.Callback>()
+    private val pendingPermissionResults = mutableListOf<GeckoResult<Int>>()
 
     /** A settings row to click once the settings page has reported ready. */
     private var pendingSetting: Pair<List<String>, String>? = null
+
+    /** Focus Explore's search box once the page has reported ready. */
+    private var pendingSearch = false
 
     /** One browser session per account. */
     private inner class Slot(val id: String) {
@@ -181,6 +211,8 @@ class WebEngine(
         var everLoaded = false
         var canBack = false
         var canForward = false
+        var activityBadge = 0
+        var messageBadge = 0
     }
 
     private val slots = HashMap<String, Slot>()
@@ -301,6 +333,10 @@ class WebEngine(
                     val pending = pendingUrl
                     pendingUrl = null
                     if (pending != null) current().session.loadUri(pending)
+                    pendingInApp?.let { req ->
+                        pendingInApp = null
+                        openInAppNow(req.url, req.desktop, req.cmd)
+                    }
                 }
             },
             { e -> Log.e(TAG, "extension register failed", e) },
@@ -340,6 +376,43 @@ class WebEngine(
 
     /** Tapping the already-active bottom tab: back to top, refresh on the feed. */
     fun tabTap() = cmd("tabTap")
+
+    /** Native header search: open Explore and focus its search box. */
+    fun openSearch() {
+        main.post {
+            if (_inApp.value != null) closeInAppNow()
+            val path = current().url
+                .substringAfter("://", "")
+                .substringAfter('/', "")
+                .substringBefore('?')
+            if (path.startsWith("explore") || path.startsWith("search")) {
+                cmd("focusSearch")
+            } else {
+                pendingSearch = true
+                if (!extensionReady) {
+                    pendingUrl = "https://www.instagram.com/explore/"
+                } else {
+                    current().session.loadUri("https://www.instagram.com/explore/")
+                }
+            }
+        }
+    }
+
+    /** Native "camera" action: take a photo, then feed it to the composer. */
+    fun openCamera() {
+        main.post {
+            val request = cameraRequest
+            if (request == null) {
+                android.widget.Toast.makeText(
+                    context.applicationContext,
+                    "Camera unavailable",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            } else {
+                runCatching { request() }.onFailure { Log.w(TAG, "camera launch failed", it) }
+            }
+        }
+    }
 
     /** Wipes cookies/cache/storage and returns to the start page. */
     /** Drops cached images/pages/video without touching cookies or login state. */
@@ -413,6 +486,8 @@ class WebEngine(
         _fullscreen.value = false
         _mediaPlaying.value = false
         _contextTarget.value = null
+        _activityBadge.value = next.activityBadge
+        _messageBadge.value = next.messageBadge
         if (!next.everLoaded) next.session.loadUri(settings.current.startPage)
     }
 
@@ -443,8 +518,36 @@ class WebEngine(
                     pendingSetting = null
                     sendOpenSetting(labels, fallback)
                 }
+                if (pendingSearch) {
+                    pendingSearch = false
+                    cmd("focusSearch")
+                }
             }
             "blocked" -> _adsHidden.value = o.optInt("count", 0)
+            "badges" -> {
+                val acts = o.optInt("activity", 0).coerceIn(0, 999)
+                val msgs = o.optInt("messages", 0).coerceIn(0, 999)
+                slot.activityBadge = acts
+                slot.messageBadge = msgs
+                _activityBadge.value = acts
+                _messageBadge.value = msgs
+            }
+            "share" -> {
+                val title = o.optString("title")
+                val text = o.optString("text")
+                val link = o.optString("url")
+                val joined = listOf(text, link)
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                    .joinToString(" ")
+                if (joined.isNotBlank()) {
+                    WebShare.shareText(context, joined, title.ifBlank { "Share" })
+                }
+            }
+            "copy" -> {
+                val text = o.optString("text")
+                if (text.isNotEmpty()) WebShare.copyText(context, text)
+            }
             "haptic" -> vibrate(if (o.optString("kind") == "like") 25L else 15L)
             "playing" -> _mediaPlaying.value = o.optBoolean("value", false)
             "click" -> {
@@ -550,6 +653,24 @@ class WebEngine(
         main.post { openInAppNow(Urls.HOME, desktop = true, cmd = "create") }
     }
 
+    /**
+     * Opens the composer with files shared into Intendgram from Android. The
+     * files are copied into our cache first (shared content:// URIs only stay
+     * readable while the intent is being handled), then handed to Instagram's
+     * composer file input as soon as it asks for them.
+     */
+    fun openShared(uris: List<Uri>, mimeHint: String? = null) {
+        if (uris.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val staged = uris.mapNotNull { copyToPickCache(it, null, mimeHint)?.let(Uri::fromFile) }
+            if (staged.isEmpty()) return@launch
+            main.post {
+                pendingShared = staged
+                openInAppNow(Urls.HOME, desktop = true, cmd = "share")
+            }
+        }
+    }
+
     fun closeInApp() {
         main.post { closeInAppNow() }
     }
@@ -576,6 +697,10 @@ class WebEngine(
     }
 
     private fun openInAppNow(url: String, desktop: Boolean, cmd: String? = null) {
+        if (!extensionReady || extension == null) {
+            pendingInApp = PendingInApp(url, desktop, cmd)
+            return
+        }
         if (inAppSession == null || inAppDesktop != desktop) {
             runCatching { inAppPort?.disconnect() }
             inAppPort = null
@@ -630,6 +755,10 @@ class WebEngine(
 
     fun shareImage(url: String) = WebShare.shareImage(context, url)
 
+    fun saveVideo(url: String) = WebShare.saveVideo(context, url)
+
+    fun shareVideo(url: String) = WebShare.shareVideo(context, url)
+
     /**
      * Asks the page to click one of Instagram's own settings rows, trying each
      * candidate label in order. If none is found, loads [fallback] when given.
@@ -683,6 +812,7 @@ class WebEngine(
     fun onHostDestroyed() {
         filePicker = null
         permissionRequest = null
+        cameraRequest = null
         scope.cancel()
         main.post {
             slots.values.forEach { slot ->
@@ -700,12 +830,22 @@ class WebEngine(
 
     // ----------------------------------------------------------- file / perms
 
-    /** Called by the Activity when the system document picker returns. */
+    /** Called by the Activity when the system document picker or camera returns. */
     fun onFilePromptResult(ok: Boolean, data: Intent?) {
         val prompt = pendingFilePrompt ?: return
         val result = pendingFileResult ?: return
         pendingFilePrompt = null
         pendingFileResult = null
+        val capture = pendingCaptureFile
+        pendingCaptureFile = null
+        if (capture != null) {
+            if (ok && capture.exists() && capture.length() > 0) {
+                result.complete(prompt.confirm(context, arrayOf(Uri.fromFile(capture))))
+            } else {
+                result.complete(prompt.dismiss())
+            }
+            return
+        }
         if (!ok || data == null) {
             result.complete(prompt.dismiss())
             return
@@ -742,15 +882,29 @@ class WebEngine(
      * "Unrecognized path". Copying the stream into app cache gives the engine a
      * real file it can always read.
      */
-    private fun copyToPickCache(uri: Uri, mimeTypes: Array<out String>?): java.io.File? {
+    private fun copyToPickCache(
+        uri: Uri,
+        mimeTypes: Array<out String>?,
+        mimeHint: String? = null,
+    ): java.io.File? {
         return runCatching {
             val resolver = context.contentResolver
+            val types = android.webkit.MimeTypeMap.getSingleton()
+            // `file://` URIs have no provider to ask, so fall back to the path
+            // extension; otherwise Instagram rejects the copy as ".bin".
+            val pathExt = uri.lastPathSegment
+                ?.substringAfterLast('.', "")
+                ?.lowercase()
+                ?.takeIf { it.isNotEmpty() && types.getMimeTypeFromExtension(it) != null }
             val mime = resolver.getType(uri)
-                ?: mimeTypes?.firstOrNull()
-                ?: "application/octet-stream"
-            val ext = android.webkit.MimeTypeMap.getSingleton()
-                .getExtensionFromMimeType(mime)
+                ?.substringBefore(';')
+                ?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                ?: mimeHint?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() && it != "*/*" }
+                ?: mimeTypes?.firstOrNull { !it.isBlank() && it != "*/*" }
+                ?: pathExt?.let { types.getMimeTypeFromExtension(it) }
+            val ext = mime?.let { types.getExtensionFromMimeType(it) }
                 ?.takeIf { it.isNotBlank() }
+                ?: pathExt
                 ?: "bin"
             val dir = java.io.File(context.cacheDir, "picks").apply { mkdirs() }
             val out = java.io.File(dir, "pick_${System.currentTimeMillis()}_${dir.list()?.size ?: 0}.$ext")
@@ -770,6 +924,14 @@ class WebEngine(
         val callbacks = pendingPermissionCallbacks.toList()
         pendingPermissionCallbacks.clear()
         callbacks.forEach { if (granted) it.grant() else it.reject() }
+        val results = pendingPermissionResults.toList()
+        pendingPermissionResults.clear()
+        results.forEach {
+            it.complete(
+                if (granted) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY,
+            )
+        }
     }
 
     // ------------------------------------------------------------- internals
@@ -856,7 +1018,12 @@ class WebEngine(
                         } ?: return
                         val payload = obj.optString("payload")
                         val inner = runCatching { JSONObject(payload) }.getOrNull() ?: return
-                        if (inner.optString("type") != "ready") return
+                        val type = inner.optString("type")
+                        if (type == "shared" && inner.optBoolean("ok")) {
+                            main.post { pendingShared = emptyList() }
+                            return
+                        }
+                        if (type != "ready") return
                         if (inner.optInt("top", 0) != 1) return
                         main.post {
                             if (inAppPort !== null && inAppPort !== p) {
@@ -866,13 +1033,17 @@ class WebEngine(
                             sendInAppSettings(p)
                             inAppPendingCmd?.let { cmd ->
                                 inAppPendingCmd = null
-                                runCatching {
-                                    p.postMessage(
-                                        JSONObject().apply {
-                                            put("cmd", cmd)
-                                            put("arg", JSONObject.NULL)
-                                        },
-                                    )
+                                if (cmd == "share" && pendingShared.isNotEmpty()) {
+                                    sendSharedFiles(p)
+                                } else {
+                                    runCatching {
+                                        p.postMessage(
+                                            JSONObject().apply {
+                                                put("cmd", cmd)
+                                                put("arg", JSONObject.NULL)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -883,6 +1054,47 @@ class WebEngine(
                     }
                 })
                 sendInAppSettings(port)
+            }
+        }
+    }
+
+    /**
+     * Hands staged shared files to the page's composer. GeckoView only opens
+     * its file prompt from a real user gesture, so a synthetic click on the
+     * page's hidden file input does nothing; instead the bytes travel over the
+     * port and the page builds File objects and assigns them to the input.
+     * Files over 40 MB are left for the manual "Select from device" tap, whose
+     * prompt the host satisfies from [pendingShared].
+     */
+    private fun sendSharedFiles(p: WebExtension.Port) {
+        val uris = pendingShared
+        scope.launch(Dispatchers.IO) {
+            val arr = org.json.JSONArray()
+            for (u in uris) {
+                val f = java.io.File(u.path ?: continue)
+                if (!f.isFile || f.length() <= 0L || f.length() > 40L * 1024 * 1024) continue
+                val ext = f.extension.lowercase()
+                val mime = android.webkit.MimeTypeMap.getSingleton()
+                    .getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+                val b64 = android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP)
+                arr.put(
+                    JSONObject().apply {
+                        put("name", f.name)
+                        put("mime", mime)
+                        put("data", b64)
+                    },
+                )
+            }
+            main.post {
+                val arg = JSONObject().apply { put("files", arr) }
+                runCatching {
+                    p.postMessage(
+                        JSONObject().apply {
+                            put("cmd", "share")
+                            put("arg", arg)
+                        },
+                    )
+                }
             }
         }
     }
@@ -983,12 +1195,18 @@ class WebEngine(
             } else {
                 null
             }
-            if (link.isNullOrBlank() && image.isNullOrBlank()) return
+            val video = if (element.type == GeckoSession.ContentDelegate.ContextElement.TYPE_VIDEO) {
+                element.srcUri
+            } else {
+                null
+            }
+            if (link.isNullOrBlank() && image.isNullOrBlank() && video.isNullOrBlank()) return
             vibrate(15L)
             _contextTarget.value = ContextTarget(
                 link = link?.takeIf { it.isNotBlank() },
                 image = image?.takeIf { it.isNotBlank() },
                 label = element.linkText ?: element.altText ?: element.title,
+                video = video?.takeIf { it.isNotBlank() },
             )
         }
     }
@@ -1148,24 +1366,87 @@ class WebEngine(
                     result.complete(prompt.dismiss())
                     return@post
                 }
+                // Inbound Android share already staged its files; hand them to the
+                // composer's file input instead of opening a picker.
+                val shared = pendingShared
+                if (shared.isNotEmpty()) {
+                    pendingShared = emptyList()
+                    val take = if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) {
+                        shared
+                    } else {
+                        shared.take(1)
+                    }
+                    result.complete(prompt.confirm(context, take.toTypedArray()))
+                    return@post
+                }
                 pendingFilePrompt = prompt
                 pendingFileResult = result
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    val types: Array<out String> = prompt.mimeTypes ?: emptyArray()
-                    type = if (types.size == 1) types[0] else "*/*"
-                    if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types)
-                    if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) {
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    }
+                if (prompt.capture != GeckoSession.PromptDelegate.FilePrompt.Capture.NONE &&
+                    launchCapture(prompt, picker, result)
+                ) {
+                    return@post
                 }
-                runCatching { picker(intent) }.onFailure {
-                    pendingFilePrompt = null
-                    pendingFileResult = null
-                    result.complete(prompt.dismiss())
-                }
+                launchDocumentPicker(prompt, picker, result)
             }
             return result
+        }
+
+        private fun launchDocumentPicker(
+            prompt: GeckoSession.PromptDelegate.FilePrompt,
+            picker: (Intent) -> Unit,
+            result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>,
+        ) {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                val types: Array<out String> = prompt.mimeTypes ?: emptyArray()
+                type = if (types.size == 1) types[0] else "*/*"
+                if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types)
+                if (prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) {
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+            }
+            runCatching { picker(intent) }.onFailure {
+                pendingFilePrompt = null
+                pendingFileResult = null
+                result.complete(prompt.dismiss())
+            }
+        }
+
+        private fun launchCapture(
+            prompt: GeckoSession.PromptDelegate.FilePrompt,
+            picker: (Intent) -> Unit,
+            result: GeckoResult<GeckoSession.PromptDelegate.PromptResponse>,
+        ): Boolean {
+            val types: Array<out String> = prompt.mimeTypes ?: emptyArray()
+            val video = types.isNotEmpty() && types.all { it.startsWith("video/") }
+            val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
+            val ext = if (video) "mp4" else "jpg"
+            val file = java.io.File(dir, "capture_${System.currentTimeMillis()}.$ext")
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.files",
+                file,
+            )
+            val action = if (video) {
+                android.provider.MediaStore.ACTION_VIDEO_CAPTURE
+            } else {
+                android.provider.MediaStore.ACTION_IMAGE_CAPTURE
+            }
+            val intent = Intent(action).apply {
+                putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+                if (video) putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 1)
+                clipData = android.content.ClipData.newRawUri("capture", uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            pendingCaptureFile = file
+            return runCatching { picker(intent) }.fold(
+                onSuccess = { true },
+                onFailure = {
+                    pendingCaptureFile = null
+                    launchDocumentPicker(prompt, picker, result)
+                    true
+                },
+            )
         }
     }
 
@@ -1175,8 +1456,39 @@ class WebEngine(
             session: GeckoSession,
             perm: GeckoSession.PermissionDelegate.ContentPermission,
         ): GeckoResult<Int> {
+            if (perm.permission == GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION) {
+                // Only Instagram's own pages may raise system notifications, and
+                // Android 13+ still needs the runtime notification grant.
+                if (!Urls.isInternal(perm.uri)) {
+                    return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        android.Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    val result = GeckoResult<Int>()
+                    main.post {
+                        val request = permissionRequest
+                        if (request == null) {
+                            result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                        } else {
+                            pendingPermissionResults.add(result)
+                            runCatching {
+                                request(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS))
+                            }.onFailure {
+                                pendingPermissionResults.remove(result)
+                                result.complete(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                            }
+                        }
+                    }
+                    return result
+                }
+                return GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+            }
             // Autoplay is what keeps the feed alive; persistent storage keeps the
-            // login session; we have no UI for geolocation/notifications, so deny.
+            // login session; we have no UI for geolocation, so deny.
             val value = when (perm.permission) {
                 GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
                 GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,

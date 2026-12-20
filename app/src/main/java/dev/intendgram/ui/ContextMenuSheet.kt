@@ -50,6 +50,8 @@ fun ContextMenuSheet(
     onShare: (String) -> Unit,
     onSaveImage: (String) -> Unit,
     onShareImage: (String) -> Unit,
+    onSaveVideo: (String) -> Unit,
+    onShareVideo: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -85,7 +87,7 @@ fun ContextMenuSheet(
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     IGSheetHandle()
                 }
-                val preview = target.image ?: target.link
+                val preview = target.image ?: target.video ?: target.link
                 if (!preview.isNullOrBlank()) {
                     Text(
                         preview,
@@ -100,8 +102,9 @@ fun ContextMenuSheet(
 
                 val link = target.link?.takeIf { it.isNotBlank() }
                 val image = target.image?.takeIf { it.isNotBlank() }
+                val video = target.video?.takeIf { it.isNotBlank() }
 
-                if (link != null && image == null) {
+                if (link != null && image == null && video == null) {
                     SheetAction(Icons.Rounded.OpenInBrowser, "Open link") { onOpen(link) }
                     SheetAction(Icons.Rounded.Share, "Share link") { onShare(link) }
                     SheetAction(Icons.Rounded.ContentCopy, "Copy link") { onCopy(link) }
@@ -110,6 +113,14 @@ fun ContextMenuSheet(
                     SheetAction(Icons.Rounded.Share, "Share image") { onShareImage(image) }
                     SheetAction(Icons.Rounded.Download, "Save image") { onSaveImage(image) }
                     SheetAction(Icons.Rounded.ContentCopy, "Copy image link") { onCopy(image) }
+                    if (link != null) {
+                        SheetAction(Icons.Rounded.OpenInBrowser, "Open link") { onOpen(link) }
+                    }
+                }
+                if (video != null) {
+                    SheetAction(Icons.Rounded.Share, "Share video") { onShareVideo(video) }
+                    SheetAction(Icons.Rounded.Download, "Save video") { onSaveVideo(video) }
+                    SheetAction(Icons.Rounded.ContentCopy, "Copy video link") { onCopy(video) }
                     if (link != null) {
                         SheetAction(Icons.Rounded.OpenInBrowser, "Open link") { onOpen(link) }
                     }

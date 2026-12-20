@@ -27,13 +27,16 @@ Not affiliated with Instagram or Meta Platforms, Inc.
 |---|---|
 | Ad & tracker blocking | Blacklist of third-party ad/tracker hosts, served from the app. |
 | Sponsored-post removal | Sponsored/suggested posts stripped from the feed data before they render. |
-| Native header | Back, forward, refresh, home, notifications, messages, menu — plus a live progress bar. |
+| Native header | Back, forward, refresh, home, search, notifications/messages badges, menu — plus a live progress bar. |
 | Bottom navigation | Home, Explore, Reels, Create and Profile tabs; Instagram's web bar hidden. |
+| In-app browser | External links open in a built-in browser overlay with desktop mode and a system-browser escape hatch. |
+| Create composer | Desktop Instagram composer in the overlay; upload from device, camera, or the Android share sheet. |
 | Multi-account | Isolated engine sessions per account — switch, add or remove. |
 | Settings hub | Searchable native Settings and activity screen opening real Instagram settings. |
-| Context menu | Long-press links/images to copy, open, share or save. |
+| Context menu | Long-press links/images/videos to copy, open, share or save. |
+| Web push notifications | Instagram notifications delivered through a native Android channel with actions and tap routing. |
 | Settings | Per-toggle blocking, chrome hiding, keep-screen-on, external links. |
-| Deep links | Opens Instagram links from anywhere; receives shared text. |
+| Deep links | Opens Instagram links from anywhere; receives shared text and images/videos. |
 | Clear data | One tap wipes cookies, cache and storage. |
 | Dark only | Instagram-inspired palette, no light theme to maintain. |
 
@@ -43,7 +46,7 @@ Grab the APK from the [releases page](https://github.com/kainatquaderee/intendgr
 and install it, or:
 
 ```sh
-adb install -r Intendgram-v0.2.3.apk
+adb install -r Intendgram-v0.2.4.apk
 ```
 
 Android 8.0 (SDK 26) or newer. The APK is universal (~244 MB): the GeckoView

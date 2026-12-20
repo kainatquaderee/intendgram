@@ -1,8 +1,24 @@
-# Intendgram 0.2.3
+# Intendgram 0.2.4
 
 Instagram in a fast, ad-free Android shell.
 
-## What's new in 0.2.3
+## What's new in 0.2.4
+
+- **Share photos and videos into Intendgram** — use Android's share sheet from
+  any gallery or app and the Create composer opens with the media attached.
+- **Take photo** — a header menu action launches the system camera and feeds the
+  shot straight into the composer.
+- **Web push notifications** — Instagram notifications now arrive through a
+  native Android channel with action buttons and tap routing back to the page.
+- **Unread badges and header search** — the native header's activity and message
+  icons show unread counts, and the search icon opens Explore with the search
+  box focused.
+- **In-page Share and Copy** — `navigator.share` and clipboard writes are bridged
+  to native Android sharing and clipboard.
+- **Video context actions** — long-press a video to share or save it to the
+  gallery, alongside the existing image and link actions.
+
+## 0.2.3
 
 - **Instagram-style in-app browser** — external links now open in a built-in
   browser overlay with back/forward, refresh, share, open-in-system-browser and
@@ -86,7 +102,7 @@ browser store.
 ## Install
 
 ```sh
-adb install -r Intendgram-v0.2.3.apk
+adb install -r Intendgram-v0.2.4.apk
 ```
 
 Android 8.0 (SDK 26) or newer. One universal APK — every architecture, ~244 MB,

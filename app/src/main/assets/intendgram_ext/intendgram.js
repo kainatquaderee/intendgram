@@ -564,6 +564,52 @@
     }
   }
 
+  // Unread counts for the native header's notification/message icons. Instagram
+  // renders them in both its hidden bottom bar and desktop sidebar; scan the
+  // links' own labels and leaf text, never the feed.
+  var lastBadgeKey = "";
+  function badgeCount(link) {
+    try {
+      var label = (link.getAttribute("aria-label") || "") + " " + (link.getAttribute("title") || "");
+      var m = label.match(/(\d{1,3})\+?/);
+      if (m && /(unread|new|notification|message|badge|count)/i.test(label)) {
+        return parseInt(m[1], 10) || 1;
+      }
+      if (/unread|new notification|new message/i.test(label)) return 1;
+      var kids = link.querySelectorAll("span, div, [aria-label]");
+      for (var i = 0; i < kids.length; i++) {
+        var el = kids[i];
+        if (el.children.length === 0) {
+          var t = (el.textContent || "").trim();
+          if (/^\d{1,3}\+?$/.test(t)) return parseInt(t, 10) || 1;
+        }
+        var al = (el.getAttribute("aria-label") || "").trim();
+        if (/^\d{1,3}\+?$/.test(al)) return parseInt(al, 10) || 1;
+      }
+    } catch (e) {}
+    return 0;
+  }
+
+  function reportBadges() {
+    try {
+      var acts = 0, msgs = 0;
+      var links = document.querySelectorAll(
+        'a[href*="/accounts/activity"], a[href*="/notifications"], a[href*="/direct/inbox"]'
+      );
+      for (var i = 0; i < links.length; i++) {
+        var href = links[i].getAttribute("href") || "";
+        var c = badgeCount(links[i]);
+        if (!c) continue;
+        if (href.indexOf("/direct/") >= 0) msgs = Math.max(msgs, c);
+        else acts = Math.max(acts, c);
+      }
+      var key = acts + "|" + msgs;
+      if (key === lastBadgeKey) return;
+      lastBadgeKey = key;
+      report("badges", { activity: acts, messages: msgs });
+    } catch (e) { /* badges are best-effort */ }
+  }
+
   // Coalesce bursts of mutations into one pass.
   var scheduled = false;
   function schedule() {
@@ -575,6 +621,7 @@
       hideBottomNav();
       hidePromos();
       reportAccount();
+      reportBadges();
     }, 200);
   }
 
@@ -667,6 +714,8 @@
   function openCreate() {
     if (window.top !== window) return;
     var tries = 0;
+    var lastClick = 0;
+    var clicks = 0;
     function findTrigger() {
       var sel = [
         'a[href*="/create"]',
@@ -688,20 +737,152 @@
       }
       return null;
     }
+    function modalOpen() {
+      if (document.querySelector('input[type="file"]')) return true;
+      if (document.querySelector('[role="dialog"]')) return true;
+      return (document.body && (document.body.innerText || "").indexOf("Create new post") >= 0);
+    }
     function attempt() {
+      if (modalOpen()) return;
+      var now = Date.now();
       var el = findTrigger();
-      if (el) {
+      if (el && now - lastClick > 1200) {
+        lastClick = now;
+        clicks++;
         try {
           el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
           el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
           el.click();
         } catch (e) {}
+      }
+      tries++;
+      if (tries < 80) setTimeout(attempt, 250);
+    }
+    attempt();
+  }
+
+  // Inbound share: open the create modal, then click its "Select from device"
+  // control so the page asks for a file and the host can satisfy that prompt
+  // with the shared files it staged.
+  function openShare(arg) {
+    if (window.top !== window) return;
+    var files = arg && arg.files ? arg.files : [];
+    openCreate();
+    var tries = 0;
+    var done = false;
+    function buildFiles() {
+      var dt = new DataTransfer();
+      for (var i = 0; i < files.length; i++) {
+        var f = files[i];
+        var bin = atob(f.data);
+        var arr = new Uint8Array(bin.length);
+        for (var j = 0; j < bin.length; j++) arr[j] = bin.charCodeAt(j);
+        dt.items.add(new File([arr], f.name || ("share_" + i + ".jpg"), {
+          type: f.mime || "application/octet-stream"
+        }));
+      }
+      return dt;
+    }
+    function attempt() {
+      if (done) return;
+      var input = document.querySelector('input[type="file"]');
+      if (input && files.length) {
+        done = true;
+        try {
+          var dt = buildFiles();
+          input.files = dt.files;
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          report("shared", { ok: true });
+        } catch (e) { /* ignore */ }
         return;
+      }
+      if (input && !files.length) {
+        done = true;
+        try { input.click(); } catch (e) {}
+        return;
+      }
+      tries++;
+      if (tries < 120) setTimeout(attempt, 250);
+    }
+    attempt();
+  }
+
+  // Native search button: open Explore's search box and focus it. Instagram's
+  // mobile Explore header renders a search input; on other layouts a Search
+  // control is clicked instead.
+  function focusSearch() {
+    if (window.top !== window) return;
+    var tries = 0;
+    function attempt() {
+      var input = document.querySelector(
+        'input[placeholder*="Search" i], input[aria-label*="Search" i], input[type="search"]'
+      );
+      if (input) {
+        try { input.focus(); input.click(); } catch (e) {}
+        return;
+      }
+      var all = document.querySelectorAll('a, button, [role="button"], [aria-label*="Search" i]');
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].closest("article")) continue;
+        var t = (all[i].textContent || "").trim().toLowerCase();
+        var a = (all[i].getAttribute("aria-label") || "").trim().toLowerCase();
+        if (t === "search" || a === "search" || a.indexOf("search") >= 0) {
+          try { all[i].click(); } catch (e) {}
+          return;
+        }
       }
       tries++;
       if (tries < 40) setTimeout(attempt, 250);
     }
     attempt();
+  }
+
+  // GeckoView has no Web Share API or reliable async clipboard; bridge both to
+  // the host so Instagram's own Share / Copy link buttons work.
+  function installWebBridges() {
+    try {
+      var navProto = window.Navigator && window.Navigator.prototype;
+      if (navProto) {
+        try {
+          Object.defineProperty(navProto, "canShare", {
+            configurable: true,
+            writable: true,
+            value: function (data) {
+              return !!(data && (data.text || data.url || data.title || data.files));
+            }
+          });
+        } catch (e) {}
+        try {
+          Object.defineProperty(navProto, "share", {
+            configurable: true,
+            writable: true,
+            value: function (data) {
+              data = data || {};
+              report("share", {
+                title: String(data.title || ""),
+                text: String(data.text || ""),
+                url: String(data.url || "")
+              });
+              return Promise.resolve();
+            }
+          });
+        } catch (e) {}
+      }
+      var clipProto = window.Clipboard && window.Clipboard.prototype;
+      if (clipProto) {
+        try {
+          Object.defineProperty(clipProto, "writeText", {
+            configurable: true,
+            writable: true,
+            value: function (text) {
+              report("copy", { text: String(text == null ? "" : text) });
+              return Promise.resolve();
+            }
+          });
+        } catch (e) {}
+      }
+    } catch (e) { /* native API still works if present */ }
   }
 
   function openSetting(arg) {
@@ -746,6 +927,8 @@
       else if (o.cmd === "sweep") schedule();
       else if (o.cmd === "openSetting") openSetting(o.arg);
       else if (o.cmd === "create") openCreate();
+      else if (o.cmd === "share") openShare(o.arg);
+      else if (o.cmd === "focusSearch") focusSearch();
       else if (o.cmd === "tabTap") {
         var y = window.scrollY || document.documentElement.scrollTop || 0;
         if (y > 40) {
@@ -763,6 +946,7 @@
   /* -------------------------------------------------------------- lifecycle */
 
   function boot() {
+    installWebBridges();
     try {
       var s = window.Intendgram && Intendgram.getSettings ? Intendgram.getSettings() : null;
       if (s) applySettings(JSON.parse(s));

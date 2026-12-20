@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +33,8 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Refresh
@@ -94,6 +97,8 @@ fun IntendgramRoot(
     val app by settings.state.collectAsStateWithLifecycle()
     val accountList by accounts.state.collectAsStateWithLifecycle()
     val activeAccount by engine.activeAccount.collectAsStateWithLifecycle()
+    val activityBadge by engine.activityBadge.collectAsStateWithLifecycle()
+    val messageBadge by engine.messageBadge.collectAsStateWithLifecycle()
     val contextMenu by engine.contextMenu.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -164,6 +169,10 @@ fun IntendgramRoot(
                         onForward = engine::forward,
                         onRefresh = engine::reload,
                         onHome = engine::goHome,
+                        onSearch = engine::openSearch,
+                        onCamera = engine::openCamera,
+                        activityBadge = activityBadge,
+                        messageBadge = messageBadge,
                         onSettings = { screen = Screen.Settings },
                         onActivity = { screen = Screen.Activity },
                         onNotifications = { engine.load("https://www.instagram.com/accounts/activity/") },
@@ -313,6 +322,14 @@ fun IntendgramRoot(
                     engine.dismissContextMenu()
                     engine.shareImage(url)
                 },
+                onSaveVideo = { url ->
+                    engine.dismissContextMenu()
+                    engine.saveVideo(url)
+                },
+                onShareVideo = { url ->
+                    engine.dismissContextMenu()
+                    engine.shareVideo(url)
+                },
                 onDismiss = engine::dismissContextMenu,
             )
         }
@@ -343,6 +360,10 @@ private fun TopBar(
     onForward: () -> Unit,
     onRefresh: () -> Unit,
     onHome: () -> Unit,
+    onSearch: () -> Unit,
+    onCamera: () -> Unit,
+    activityBadge: Int,
+    messageBadge: Int,
     onSettings: () -> Unit,
     onActivity: () -> Unit,
     onNotifications: () -> Unit,
@@ -386,8 +407,21 @@ private fun TopBar(
                 Spacer(Modifier.weight(1f))
             }
 
-            BarIcon(Icons.Outlined.FavoriteBorder, "Notifications", enabled = true, onClick = onNotifications)
-            BarIcon(Icons.AutoMirrored.Outlined.Send, "Messages", enabled = true, onClick = onMessages)
+            BarIcon(Icons.Rounded.Search, "Search", enabled = true, onClick = onSearch)
+            BarIcon(
+                Icons.Outlined.FavoriteBorder,
+                "Notifications",
+                enabled = true,
+                onClick = onNotifications,
+                badge = activityBadge,
+            )
+            BarIcon(
+                Icons.AutoMirrored.Outlined.Send,
+                "Messages",
+                enabled = true,
+                onClick = onMessages,
+                badge = messageBadge,
+            )
 
             Box {
                 BarIcon(Icons.Rounded.MoreVert, "Menu", enabled = true, onClick = { menu = true })
@@ -404,6 +438,9 @@ private fun TopBar(
                     }
                     MenuItem(Icons.Rounded.Home, "Home", enabled = true) {
                         menu = false; onHome()
+                    }
+                    MenuItem(Icons.Rounded.PhotoCamera, "Take photo", enabled = true) {
+                        menu = false; onCamera()
                     }
                     MenuItem(Icons.Rounded.AccountCircle, "Switch account", enabled = true) {
                         menu = false; onAccounts()
@@ -533,14 +570,38 @@ private fun BarIcon(
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    badge: Int = 0,
 ) {
     IconButtonBox(onClick = { if (enabled) onClick() }) {
-        Icon(
-            icon,
-            contentDescription = label,
-            tint = if (enabled) IGPalette.Text else IGPalette.Dim.copy(alpha = 0.5f),
-            modifier = Modifier.size(22.dp),
-        )
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                contentDescription = label,
+                tint = if (enabled) IGPalette.Text else IGPalette.Dim.copy(alpha = 0.5f),
+                modifier = Modifier.size(22.dp),
+            )
+            if (badge > 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 4.dp, end = 2.dp)
+                        .height(16.dp)
+                        .widthIn(min = 16.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF3040))
+                        .padding(horizontal = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (badge > 99) "99+" else badge.toString(),
+                        color = Color.White,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 10.sp,
+                    )
+                }
+            }
+        }
     }
 }
 

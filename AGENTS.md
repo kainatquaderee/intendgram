@@ -96,9 +96,25 @@ MainActivity ─▶ IntendgramRoot (Compose chrome)
   `AndroidView(factory = { engine.view(it) })` using the **Activity** context. Passing the
   `Application` context NPEs inside `attachWindowInsetsListener` (it needs the Activity window),
   so `ui/App.kt` takes `LocalActivity.current`.
-- `IntendApp` owns `settings: SettingsStore` and `engine: WebEngine`. `MainActivity` only wires
-  deep links (`ACTION_VIEW` / `ACTION_SEND text/plain` via `core/Urls.kt`) and lifecycle
+- `IntendApp` owns `settings: SettingsStore` and `engine: WebEngine`. `IntendApp.onCreate`
+  registers `WebNotifications` on the `GeckoRuntime`. `MainActivity` wires deep links
+  (`ACTION_VIEW` / `ACTION_SEND text/plain` via `core/Urls.kt`), inbound image/video shares
+  (`ACTION_SEND`/`SEND_MULTIPLE`), notification taps, camera capture, and lifecycle
   (`onHostStarted/Stopped/Destroyed`; `onHostDestroyed` only when `isFinishing`).
+- **Inbound share & camera**: shared images/videos are staged into `cacheDir/picks` and opened
+  in the desktop composer overlay with one-shot `cmd="share"`. `intendgram.js` `openShare()`
+  clicks Create and then either builds `File` objects from bytes sent over the port
+  (`WebEngine.sendSharedFiles`, ≤40 MB) or lets the hidden file input open the prompt, which
+  `onFilePrompt` satisfies from `pendingShared`. Camera uses FileProvider `cacheDir/camera` +
+  `TakePicture` → `openShared`. `copyToPickCache` derives MIME/extension from path/`DISPLAY_NAME`
+  when the resolver returns null.
+- **Web notifications**: `web/WebNotifications.kt` creates channel `web_notifications`, bridges
+  `WebNotificationDelegate` (permission prompts only for internal Instagram origins, Android
+  `POST_NOTIFICATIONS` on API 33+) with actions and tap intents.
+- **Header extras & page bridges**: `intendgram.js` reports unread `badges` (activity/messages)
+  → `WebEngine.activityBadge`/`messageBadge` StateFlows rendered on the header icons; header
+  search calls `openSearch()` (`/explore/` + `focusSearch`). `installWebBridges` shims
+  `navigator.share`/`canShare` and `Clipboard.writeText` to host `share`/`copy` messages.
 - **There is no `evaluateJS`.** `GeckoSession` cannot run script from the host, so host→page
   commands go over WebExtension native messaging (`Port.postMessage`). The page exposes
   `window.Intendgram.post/getSettings/bridgeVersion`; page→host messages are JSON
@@ -136,8 +152,8 @@ MainActivity ─▶ IntendgramRoot (Compose chrome)
   `ACTION_OPEN_DOCUMENT` launcher.
 - **Settings hub**: native settings screen opens Instagram web settings routes; per-row
   "open in Instagram" actions go through `openSetting` (`clickLabel` on the page labels with a
-  route fallback). Context menu (long-press) offers copy/open/share/save image via
-  `WebShare` + FileProvider; haptics on long-press and double-tap like.
+  route fallback). Context menu (long-press) offers copy/open/share/save for links and
+  image/video media via `WebShare` + FileProvider; haptics on long-press and double-tap like.
 - **Immersive viewer**: `Urls.isImmersive(url)` covers `/p/<code>`, `/reel/<code>`,
   `/reels/<code>`, `/tv/<code>`, `/<user>/p|reel|tv/<code>`, `/stories/<user>/<id>`. In
   immersive mode `App.kt` hides the native top bar, bottom nav and system bars (transient-bars

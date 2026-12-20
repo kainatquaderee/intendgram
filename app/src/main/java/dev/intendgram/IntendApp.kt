@@ -5,6 +5,7 @@ import android.os.Build
 import dev.intendgram.data.AccountStore
 import dev.intendgram.data.SettingsStore
 import dev.intendgram.web.WebEngine
+import dev.intendgram.web.WebNotifications
 import java.io.File
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
@@ -53,6 +54,8 @@ class IntendApp : Application() {
             .configFilePath(syncConfig())
             .build()
         runtime = GeckoRuntime.create(this, runtimeSettings)
+        WebNotifications.ensureChannel(this)
+        runtime.setWebNotificationDelegate(WebNotifications(this))
 
         engine = WebEngine(this, runtime, settings, accounts)
         engine.installExtension()
