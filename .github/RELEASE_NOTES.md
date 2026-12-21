@@ -1,4 +1,17 @@
-# Intendgram 0.2.5
+# Intendgram 0.2.6
+
+Instagram in a fast, ad-free Android shell.
+
+## What's new in 0.2.6
+
+- **More reliable unread badges** — the native header's activity and message
+  counts now also understand labels like "5 unread" and "3 new notifications",
+  not just bare numbers.
+- **Notification routing verified on device** — taps and action buttons on web
+  notifications reach the page's click/close handlers and clear the Android
+  notification.
+
+## 0.2.5
 
 Instagram in a fast, ad-free Android shell.
 

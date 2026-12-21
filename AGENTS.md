@@ -110,9 +110,12 @@ MainActivity ─▶ IntendgramRoot (Compose chrome)
   when the resolver returns null.
 - **Web notifications**: `web/WebNotifications.kt` creates channel `web_notifications`, bridges
   `WebNotificationDelegate` (permission prompts only for internal Instagram origins, Android
-  `POST_NOTIFICATIONS` on API 33+) with actions and tap intents.
+  `POST_NOTIFICATIONS` on API 33+) with actions and tap intents. Device-verified: tap/action
+  intent → `handleIntent` → `WebNotification.click()` → page `click`/`close` handlers fire.
+  Gecko drops the action id, so the page always sees `e.action === undefined`.
 - **Header extras & page bridges**: `intendgram.js` reports unread `badges` (activity/messages)
-  → `WebEngine.activityBadge`/`messageBadge` StateFlows rendered on the header icons; header
+  → `WebEngine.activityBadge`/`messageBadge` StateFlows rendered on the header icons (parses
+  numbers, plus labels like "5 unread" / "3 new notifications"); header
   search calls `openSearch()` (`/explore/` + `focusSearch`). `installWebBridges` shims
   `navigator.share`/`canShare` and `Clipboard.writeText` to host `share`/`copy` messages.
 - **There is no `evaluateJS`.** `GeckoSession` cannot run script from the host, so host→page

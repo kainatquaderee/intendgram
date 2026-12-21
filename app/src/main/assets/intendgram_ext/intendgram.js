@@ -662,12 +662,16 @@
       var kids = link.querySelectorAll("span, div, [aria-label]");
       for (var i = 0; i < kids.length; i++) {
         var el = kids[i];
+        var t = (el.textContent || "").trim();
         if (el.children.length === 0) {
-          var t = (el.textContent || "").trim();
           if (/^\d{1,3}\+?$/.test(t)) return parseInt(t, 10) || 1;
         }
         var al = (el.getAttribute("aria-label") || "").trim();
         if (/^\d{1,3}\+?$/.test(al)) return parseInt(al, 10) || 1;
+        var am = al.match(/(\d{1,3})\+?\s*(unread|new|messages?|notifications?)/i);
+        if (am) return parseInt(am[1], 10) || 1;
+        var tm = t.match(/(\d{1,3})\+?\s*(unread|new)/i);
+        if (tm) return parseInt(tm[1], 10) || 1;
       }
     } catch (e) {}
     return 0;

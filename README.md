@@ -46,7 +46,7 @@ Grab the APK from the [releases page](https://github.com/kainatquaderee/intendgr
 and install it, or:
 
 ```sh
-adb install -r Intendgram-v0.2.5.apk
+adb install -r Intendgram-v0.2.6.apk
 ```
 
 Android 8.0 (SDK 26) or newer. The APK is universal (~244 MB): the GeckoView

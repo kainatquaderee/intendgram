@@ -14,7 +14,7 @@ Status legend: ✅ native/intendgram implementation · 🌐 Instagram web UI in 
 | Share into Intendgram | ✅ | `ACTION_SEND`/`SEND_MULTIPLE` image/video → staged into composer |
 | Direct messages | 🌐 ✅ | `/direct/inbox/` + native header messages icon + unread badge |
 | Notifications / activity | 🌐 ✅ | `/accounts/activity/` + native header icon + unread badge + web push bridge |
-| Web push notifications | ✅ | Gecko `WebNotificationDelegate` → Android notification channel, actions/taps |
+| Web push notifications | ✅ | Gecko `WebNotificationDelegate` → Android notification channel, actions/taps. Verified on device 2026-12-21: tap/action intent → `WebNotifications.handleIntent` → `WebNotification.click()` → page `click`/`close` handlers fire and the shade entry clears. Caveat: Gecko does not propagate the action id, so the page sees `e.action === undefined` (Gecko limitation, not ours). |
 | In-page Share / Copy link | ✅ | `navigator.share`/`canShare`/`clipboard.writeText` bridged to host |
 | Like / comment / save/follow | 🌐 | Instagram web UI |
 | Double-tap like | ✅ | `intendgram.js` heart animation + native haptic |

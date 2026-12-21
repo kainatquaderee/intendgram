@@ -46,8 +46,8 @@ android {
         applicationId = "dev.intendgram"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.2.5"
+        versionCode = 11
+        versionName = "0.2.6"
     }
 
     signingConfigs {
