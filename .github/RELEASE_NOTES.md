@@ -1,4 +1,18 @@
-# Intendgram 0.2.7
+# Intendgram 0.2.8
+
+Instagram in a fast, ad-free Android shell.
+
+## What's new in 0.2.8
+
+- **Download pill under every photo post** — each feed photo now gets a visible
+  pill button right under the post that saves that post's best-quality image.
+- **Download buttons in the header and viewer** — a download icon in the native
+  header (next to search/notifications/messages) and a top-right download button
+  in the fullscreen post/reel/story viewer.
+- **Long-press download** — the context sheet always offers "Download photo"
+  alongside "Save image".
+
+## 0.2.7
 
 Instagram in a fast, ad-free Android shell.
 

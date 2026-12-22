@@ -705,6 +705,17 @@
     } catch (e) { cb(null); }
   }
 
+  function sendPhotoResult(result) {
+    if (!result || !result.url) { report("photo", { url: "" }); return; }
+    if (result.type === "blob") {
+      blobToDataUrl(result.url, function (dataUrl) {
+        report("photo", { url: dataUrl || "", type: "data" });
+      });
+    } else {
+      report("photo", { url: result.url, type: result.type });
+    }
+  }
+
   // Resolve the best photo at coordinates (or the largest visible one) and
   // report it back to the host for saving.
   function resolvePhoto(arg) {
@@ -716,15 +727,88 @@
       if (!result || !result.url) {
         result = resolvePhotoUrl(visiblePhoto());
       }
-      if (!result || !result.url) { report("photo", { url: "" }); return; }
-      if (result.type === "blob") {
-        blobToDataUrl(result.url, function (dataUrl) {
-          report("photo", { url: dataUrl || "", type: "data" });
-        });
-      } else {
-        report("photo", { url: result.url, type: result.type });
-      }
+      sendPhotoResult(result);
     } catch (e) { report("photo", { url: "" }); }
+  }
+
+  // ---------- per-post download pill under every photo post ---------------
+  // The largest photo in a feed <article>, ignoring avatars and video posts.
+  function postPhoto(article) {
+    if (!article) return null;
+    var vs = article.querySelectorAll("video");
+    for (var v = 0; v < vs.length; v++) {
+      var vr = vs[v].getBoundingClientRect();
+      if (vr.width >= 120 && vr.height >= 120) return null;
+    }
+    var imgs = article.querySelectorAll("img");
+    var best = null, bestArea = 0;
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      if (img.closest("header")) continue;
+      var r = img.getBoundingClientRect();
+      var w = Math.max(r.width || 0, img.naturalWidth || 0);
+      var h = Math.max(r.height || 0, img.naturalHeight || 0);
+      if (w < 120 || h < 120) continue;
+      var area = w * h;
+      if (area > bestArea) { best = img; bestArea = area; }
+    }
+    return best;
+  }
+
+  function addPostPill(article) {
+    try {
+      var wrap = document.createElement("div");
+      wrap.className = "ig-dl-wrap";
+      wrap.style.cssText =
+        "display:flex;justify-content:center;padding:4px 0 14px;width:100%;box-sizing:border-box;";
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ig-dl-pill";
+      btn.setAttribute("aria-label", "Download photo");
+      btn.innerHTML =
+        '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"' +
+        ' stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="display:block">' +
+        '<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/></svg>' +
+        "<span>Download photo</span>";
+      btn.style.cssText =
+        "appearance:none;-webkit-tap-highlight-color:transparent;border:0;border-radius:999px;" +
+        "background:#E1306C;color:#fff;font:600 13px/1 -apple-system,BlinkMacSystemFont," +
+        "'Segoe UI',Roboto,Helvetica,Arial,sans-serif;padding:10px 18px;display:inline-flex;" +
+        "align-items:center;gap:7px;cursor:pointer;box-shadow:0 2px 10px rgba(0,0,0,.35);";
+      function onTap(ev) {
+        try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+        try { report("haptic", { kind: "click" }); } catch (e) {}
+        var img = postPhoto(article);
+        var result = img ? resolvePhotoUrl(img) : null;
+        if (!result || !result.url) result = resolvePhotoUrl(article);
+        sendPhotoResult(result);
+      }
+      btn.addEventListener("click", onTap);
+      btn.addEventListener("mousedown", function (e) { e.stopPropagation(); });
+      btn.addEventListener("touchstart", function (e) { e.stopPropagation(); }, { passive: true });
+      wrap.appendChild(btn);
+      article.appendChild(wrap);
+    } catch (e) { /* never break the feed */ }
+  }
+
+  // Idempotent: adds one pill per photo post and re-adds it if React drops it.
+  function installPostPills() {
+    try {
+      var arts = document.querySelectorAll("article");
+      for (var i = 0; i < arts.length; i++) {
+        var art = arts[i];
+        var existing = art.querySelector(".ig-dl-pill");
+        if (existing) {
+          if (postPhoto(art)) continue;
+          var wrap = existing.parentElement;
+          if (wrap && wrap.className === "ig-dl-wrap") wrap.remove();
+          else existing.remove();
+          continue;
+        }
+        if (!postPhoto(art)) continue;
+        addPostPill(art);
+      }
+    } catch (e) { /* best-effort */ }
   }
 
   function likeButton(scope) {
@@ -900,6 +984,7 @@
       hideTopBar();
       hideBottomNav();
       hidePromos();
+      installPostPills();
       reportAccount();
       reportBadges();
     }, 200);

@@ -127,9 +127,9 @@ fun ContextMenuSheet(
                         SheetAction(Icons.Rounded.OpenInBrowser, "Open link") { onOpen(link) }
                     }
                 }
-                // Fallback: if long-press didn't hit a specific media element,
-                // offer to download the best photo at those coordinates
-                if (hasPhotoCoords && onDownloadPhoto != null) {
+                // Best-quality photo download: use the long-press point when
+                // known, otherwise let the page pick the largest visible photo.
+                if (onDownloadPhoto != null && (hasPhotoCoords || image != null)) {
                     SheetAction(Icons.Rounded.Download, "Download photo") {
                         onDownloadPhoto(target.x, target.y)
                     }

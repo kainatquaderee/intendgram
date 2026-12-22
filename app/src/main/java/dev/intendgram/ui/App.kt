@@ -224,7 +224,8 @@ fun IntendgramRoot(
         }
 
         // Media viewers hide the shell bars, so give them a native escape hatch
-        // in the same top-left spot Instagram puts its own back / close button.
+        // in the same top-left spot Instagram puts its own back / close button,
+        // and a matching download button at the top-right.
         if (immersive && screen == null && inApp == null) {
             Box(
                 Modifier
@@ -240,6 +241,23 @@ fun IntendgramRoot(
                     if (url.contains("/stories/")) Icons.Rounded.Close
                     else Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Back",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 12.dp, top = 26.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .clickable { engine.resolvePhoto() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Download,
+                    contentDescription = "Download photo",
                     tint = Color.White,
                     modifier = Modifier.size(22.dp),
                 )
@@ -415,6 +433,14 @@ private fun TopBar(
             }
 
             BarIcon(Icons.Rounded.Search, "Search", enabled = true, onClick = onSearch)
+            if (onDownloadPhoto != null) {
+                BarIcon(
+                    Icons.Rounded.Download,
+                    "Download photo",
+                    enabled = true,
+                    onClick = onDownloadPhoto,
+                )
+            }
             BarIcon(
                 Icons.Outlined.FavoriteBorder,
                 "Notifications",
