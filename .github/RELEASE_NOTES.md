@@ -1,8 +1,18 @@
-# Intendgram 0.2.6
+# Intendgram 0.2.7
 
 Instagram in a fast, ad-free Android shell.
 
-## What's new in 0.2.6
+## What's new in 0.2.7
+
+- **Photo download** — save any Instagram photo straight from the header menu
+  ("Download photo") or long-press context sheet. The page resolves the
+  best-quality original, strips Instagram's thumbnail/transform params, and
+  handles http, `data:` and blob-backed images.
+- **Faster, smoother feed** — larger disk/memory/media caches, more bfcache
+  viewers and parallel connections, HTTP/2, WASM baseline JIT, media suspended
+  for background sessions, and page cleanup that pauses while hidden.
+
+## 0.2.6
 
 - **More reliable unread badges** — the native header's activity and message
   counts now also understand labels like "5 unread" and "3 new notifications",

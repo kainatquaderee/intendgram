@@ -14,8 +14,8 @@ small native layer around it:
   menu) replaces Instagram's own, so there is a single header and it is ours.
 - **No app nags** — "Open in app", "Get the app" and Play/App-Store deep links
   are hidden and defused. You will never be pushed out to another app.
-- **Mostly vanilla Instagram** — no background playback, no downloads, no
-  reimagined feed. The page is Instagram's own; we just get out of the way.
+- **Photo download** — long-press any photo in feed, profile grid, stories, or reels; choose "Download photo" to save the best-quality original to your gallery.
+- **Mostly vanilla Instagram** — no background playback, no reimagined feed. The page is Instagram's own; we just get out of the way.
 
 Not affiliated with Instagram or Meta Platforms, Inc.
 
@@ -46,7 +46,7 @@ Grab the APK from the [releases page](https://github.com/kainatquaderee/intendgr
 and install it, or:
 
 ```sh
-adb install -r Intendgram-v0.2.6.apk
+adb install -r Intendgram-v0.2.7.apk
 ```
 
 Android 8.0 (SDK 26) or newer. The APK is universal (~244 MB): the GeckoView

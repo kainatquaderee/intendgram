@@ -311,12 +311,21 @@
   }
 
   function hidePromos() {
-    var els = document.querySelectorAll("span, div, a, button, h2, h3");
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
+    // Only scan leaf text nodes under common promo containers, not the whole tree
+    var selectors = 'a[href*="instagram.com"], a[href*="play.google.com"], a[href*="apps.apple.com"], [data-testid*="promo"], [data-testid*="nag"], [role="dialog"]';
+    var candidates = document.querySelectorAll(selectors);
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
       if (el.children.length) continue;
       var t = (el.textContent || "").trim().toLowerCase();
       if (t && t.length <= 24 && PROMO[t]) hideSoft(promoBox(el));
+    }
+    // Also check leaf text elements for exact promo matches
+    var texts = document.querySelectorAll("span:not(:has(*)), h2:not(:has(*)), h3:not(:has(*)), button:not(:has(*)), div:not(:has(*))");
+    for (var j = 0; j < texts.length; j++) {
+      var tx = texts[j];
+      var t2 = (tx.textContent || "").trim().toLowerCase();
+      if (t2 && t2.length <= 24 && PROMO[t2]) hideSoft(promoBox(tx));
     }
   }
 
@@ -537,6 +546,187 @@
     return null;
   }
 
+  // ---------- best-quality photo resolution for download -----------------
+  // Walks up from a hit element to find the best image source: currentSrc,
+  // srcset (widest), <picture> sources, data-* attributes, CSS backgrounds,
+  // and blob:/data: URLs. Returns {url, type} where type is "http"|"blob"|"data".
+  function absUrl(u) {
+    try { return new URL(u, location.href).href; } catch (e) { return u; }
+  }
+
+  function stripQueryParam(u, key) {
+    var qi = u.indexOf("?");
+    if (qi < 0) return u;
+    var hi = u.indexOf("#", qi);
+    var base = u.substring(0, qi);
+    var q = u.substring(qi + 1, hi < 0 ? u.length : hi);
+    var hash = hi < 0 ? "" : u.substring(hi);
+    var parts = q.split("&"), kept = [];
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      if (parts[i].split("=")[0] !== key) kept.push(parts[i]);
+    }
+    return base + (kept.length ? "?" + kept.join("&") : "") + hash;
+  }
+
+  function resolvePhotoUrl(el) {
+    if (!el) return null;
+    var candidates = [];
+    function add(url, w) {
+      if (!url || typeof url !== "string") return;
+      candidates.push({ url: absUrl(url.trim()), w: w || 0 });
+    }
+    function addSrcset(srcset, w) {
+      if (!srcset) return;
+      var parts = srcset.split(",");
+      for (var p = 0; p < parts.length; p++) {
+        var seg = parts[p].trim().split(/\s+/);
+        if (!seg[0]) continue;
+        var px = parseFloat(seg[1]) || 0;
+        add(seg[0], px || w);
+      }
+    }
+    // Prefer the hit image itself over any neighbour in the same post.
+    if (el.tagName === "IMG") {
+      var nw = el.naturalWidth || 0;
+      var rw = el.getBoundingClientRect().width || 0;
+      var base = Math.max(nw, rw);
+      add(el.currentSrc || el.src || "", base + 100000);
+      addSrcset(el.getAttribute("srcset") || el.srcset || "", base + 100000);
+    }
+    var node = el;
+    // Climb up to article or 8 levels
+    for (var depth = 0; depth < 8 && node; depth++, node = node.parentElement) {
+      // <img> elements
+      var imgs = node.tagName === "IMG" ? [node] : node.querySelectorAll("img");
+      for (var i = 0; i < imgs.length; i++) {
+        var img = imgs[i];
+        var r = img.getBoundingClientRect();
+        var width = Math.max(img.naturalWidth || 0, r.width || 0);
+        // Prefer an image that actually covers screen space (skip hidden/offscreen clones)
+        if (r.width < 40 || r.height < 40) {
+          if (img.naturalWidth > 0 && img.currentSrc) candidates.push({ url: absUrl(img.currentSrc), w: 1 });
+          continue;
+        }
+        add(img.currentSrc || img.src || "", width);
+        addSrcset(img.getAttribute("srcset") || img.srcset || "", width);
+      }
+      // <picture> <source> elements
+      var sources = node.querySelectorAll("picture source[srcset]");
+      for (var s = 0; s < sources.length; s++) {
+        addSrcset(sources[s].getAttribute("srcset") || "", 0);
+      }
+      // data-* attributes that might hold image URLs
+      if (node.dataset) {
+        for (var dk in node.dataset) {
+          var dv = node.dataset[dk];
+          if (typeof dv === "string" && /^(https?:\/\/|data:image\/|blob:)/i.test(dv)) {
+            add(dv, depth === 0 ? 500 : 0);
+          }
+        }
+      }
+      // CSS background-image
+      try {
+        var bg = getComputedStyle(node).backgroundImage;
+        if (bg && bg !== "none") {
+          var m = bg.match(/url\(["']?(.*?)["']?\)/);
+          if (m && m[1]) add(m[1], depth === 0 ? 500 : 0);
+        }
+      } catch (e) {}
+      // Stop at article boundary
+      if (node.tagName === "ARTICLE") break;
+    }
+    if (!candidates.length) return null;
+    // Sort by width descending, pick best
+    candidates.sort(function (a, b) { return b.w - a.w; });
+    var best = candidates[0].url;
+    if (/^https?:/i.test(best)) {
+      // Strip Instagram quality suffixes to get original resolution
+      // e.g., ?stp=dst-jpg_e35_s640x640_... → remove only the stp param
+      best = stripQueryParam(best, "stp");
+      // Remove path size constraints like /s640x640/ or _s640x640 before extension
+      best = best.replace(/\/s\d+x\d+(?=\/)/, "");
+      best = best.replace(/_s\d+x\d+(?=\.\w{3,4}(?:[?#]|$))/, "");
+    }
+    var type = "http";
+    if (/^blob:/i.test(best)) type = "blob";
+    else if (/^data:/i.test(best)) type = "data";
+    return { url: best, type: type };
+  }
+
+  // Largest reasonably-sized image currently visible in the viewport.
+  function visiblePhoto() {
+    var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    var imgs = document.querySelectorAll("img");
+    var best = null, bestArea = 0;
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      var r = img.getBoundingClientRect();
+      if (r.width < 60 || r.height < 60) continue;
+      if (r.bottom <= 0 || r.right <= 0 || r.top >= vh || r.left >= vw) continue;
+      var area = r.width * r.height;
+      if (area > bestArea) { best = img; bestArea = area; }
+    }
+    return best;
+  }
+
+  function photoTargetAt(x, y) {
+    var el = document.elementFromPoint(x, y);
+    if (!el) return null;
+    var node = el;
+    for (var d = 0; d < 8 && node; d++, node = node.parentElement) {
+      if (node.tagName === "IMG") {
+        var nr = node.getBoundingClientRect();
+        if (nr.width >= 60 && nr.height >= 60) return node;
+      }
+      var imgs = node.querySelectorAll ? node.querySelectorAll("img") : [];
+      for (var i = 0; i < imgs.length; i++) {
+        var r = imgs[i].getBoundingClientRect();
+        if (r.width >= 60 && r.height >= 60 &&
+            x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+          return imgs[i];
+        }
+      }
+      if (node.tagName === "ARTICLE") break;
+    }
+    return el;
+  }
+
+  // Convert blob: URL to base64 data URL via fetch + FileReader
+  function blobToDataUrl(blobUrl, cb) {
+    try {
+      fetch(blobUrl).then(function (r) { return r.blob(); }).then(function (blob) {
+        var reader = new FileReader();
+        reader.onloadend = function () { cb(reader.result); };
+        reader.onerror = function () { cb(null); };
+        reader.readAsDataURL(blob);
+      }).catch(function () { cb(null); });
+    } catch (e) { cb(null); }
+  }
+
+  // Resolve the best photo at coordinates (or the largest visible one) and
+  // report it back to the host for saving.
+  function resolvePhoto(arg) {
+    arg = arg || {};
+    var hasPoint = typeof arg.x === "number" && typeof arg.y === "number";
+    try {
+      var target = hasPoint ? photoTargetAt(arg.x, arg.y) : null;
+      var result = target ? resolvePhotoUrl(target) : null;
+      if (!result || !result.url) {
+        result = resolvePhotoUrl(visiblePhoto());
+      }
+      if (!result || !result.url) { report("photo", { url: "" }); return; }
+      if (result.type === "blob") {
+        blobToDataUrl(result.url, function (dataUrl) {
+          report("photo", { url: dataUrl || "", type: "data" });
+        });
+      } else {
+        report("photo", { url: result.url, type: result.type });
+      }
+    } catch (e) { report("photo", { url: "" }); }
+  }
+
   function likeButton(scope) {
     var unlike = scope.querySelector('[aria-label="Unlike"]');
     if (unlike) return null; // already liked; native double-tap never unlikes
@@ -699,11 +889,14 @@
 
   // Coalesce bursts of mutations into one pass.
   var scheduled = false;
+  var pageVisible = !document.hidden;
   function schedule() {
     if (scheduled) return;
     scheduled = true;
     setTimeout(function () {
       scheduled = false;
+      // Skip heavy work when page is hidden
+      if (!pageVisible) return;
       hideTopBar();
       hideBottomNav();
       hidePromos();
@@ -1025,6 +1218,7 @@
           location.reload();
         }
       }
+      else if (o.cmd === "resolvePhoto") resolvePhoto(o.arg);
     },
     settings: applySettings,
     count: function () { return removed; }
@@ -1050,6 +1244,12 @@
     document.addEventListener("pause", reportPlaying, true);
     document.addEventListener("ended", reportPlaying, true);
 
+    // Track visibility to skip work when page is hidden
+    document.addEventListener("visibilitychange", function () {
+      pageVisible = !document.hidden;
+      if (pageVisible) schedule();
+    });
+
     var observer = new MutationObserver(function () { schedule(); });
     var start = function () {
       var root = document.body || document.documentElement;
@@ -1059,9 +1259,9 @@
     if (document.body) start();
     else document.addEventListener("DOMContentLoaded", start, { once: true });
 
-    // The top bar and promo nags can be re-rendered at any time; a slow full
+    // The top bar and promo nags can be re-rendered at any time; a slower full
     // pass keeps them gone without touching the feed.
-    setInterval(schedule, 2500);
+    setInterval(schedule, 5000);
   }
 
   boot();

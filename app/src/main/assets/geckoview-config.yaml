@@ -8,25 +8,31 @@ prefs:
   browser.cache.disk.enable: true
   # Fixed cap; Firefox's "smart size" would otherwise pick its own.
   browser.cache.disk.smart_size.enabled: false
-  browser.cache.disk.capacity: 262144          # KB = 256 MB
+  browser.cache.disk.capacity: 524288          # KB = 512 MB (doubled)
   browser.cache.memory.enable: true
-  browser.cache.memory.capacity: 65536         # KB = 64 MB
-  browser.cache.memory.max_entry_size: 20480   # KB = 20 MB
+  browser.cache.memory.capacity: 131072        # KB = 128 MB (doubled)
+  browser.cache.memory.max_entry_size: 40960   # KB = 40 MB (doubled)
 
   # --- Keep visited pages bfcache-able --------------------------------
-  browser.sessionhistory.max_total_viewers: 8
+  browser.sessionhistory.max_total_viewers: 12  # more history in bfcache
 
   # --- Parallelism / preconnect heading into Instagram -------------------
-  network.http.max-persistent-connections-per-server: 10
-  network.http.speculative-parallel-limit: 10
+  network.http.max-persistent-connections-per-server: 16  # higher parallelism
+  network.http.speculative-parallel-limit: 16
   network.predictor.enabled: true
   network.predictor.enable-prefetch: true
   network.dns.disablePrefetch: false
   network.preload: true
+  network.http.spdy.enabled.http2: true  # ensure HTTP/2
 
   # --- Media (reels / feed videos) ---------------------------------------
-  media.cache_size: 786432                     # KB = 768 MB
-  media.cache_readahead_limit: 120             # seconds
+  media.cache_size: 1048576                  # KB = 1 GB
+  media.cache_readahead_limit: 180           # seconds (3 min readahead)
 
   # --- Image decoding -----------------------------------------------------
   image.decode-immediately.enabled: true
+
+  # --- JavaScript / DOM performance --------------------------------------
+  javascript.options.wasm: true
+  javascript.options.wasm_baselinejit: true
+  dom.ipc.processCount: 8  # use up to 8 content processes

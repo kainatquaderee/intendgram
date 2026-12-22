@@ -40,6 +40,8 @@ data class ContextTarget(
     val image: String?,
     val label: String?,
     val video: String? = null,
+    val x: Int = 0,
+    val y: Int = 0,
 )
 
 /** A pending overlay request held until the bundled extension is ready. */
@@ -204,6 +206,7 @@ class WebEngine(
                 .displayMode(GeckoSessionSettings.DISPLAY_MODE_MINIMAL_UI)
                 .viewportMode(GeckoSessionSettings.VIEWPORT_MODE_MOBILE)
                 .userAgentMode(GeckoSessionSettings.USER_AGENT_MODE_MOBILE)
+                .suspendMediaWhenInactive(true)
                 .build(),
         )
         var pagePort: WebExtension.Port? = null
@@ -377,6 +380,21 @@ class WebEngine(
     /** Tapping the already-active bottom tab: back to top, refresh on the feed. */
     fun tabTap() = cmd("tabTap")
 
+    /**
+     * Ask the page to resolve the best-quality photo and save it. With (x,y)
+     * it resolves the photo under the long-press point; without coordinates it
+     * picks the largest photo visible in the viewport (header-menu action).
+     */
+    fun resolvePhoto(x: Int? = null, y: Int? = null) {
+        val arg = JSONObject().apply {
+            if (x != null && y != null) {
+                put("x", x)
+                put("y", y)
+            }
+        }
+        cmd("resolvePhoto", arg.toString())
+    }
+
     /** Native header search: open Explore and focus its search box. */
     fun openSearch() {
         main.post {
@@ -471,12 +489,14 @@ class WebEngine(
         val prev = activeSlot
         if (prev === next) return
         prev?.session?.setActive(false)
+        prev?.session?.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
         activeSlot = next
         activeId = next.id
         _activeAccount.value = next.id
         accounts.setCurrent(next.id)
         _view?.setSession(next.session)
         next.session.setActive(true)
+        next.session.setPriorityHint(GeckoSession.PRIORITY_HIGH)
         _url.value = next.url
         _canGoBack.value = next.canBack
         _canGoForward.value = next.canForward
@@ -565,6 +585,18 @@ class WebEngine(
                 }
             }
             "log" -> if (DEBUGGABLE) Log.d(TAG, "page: " + o.optString("msg"))
+            "photo" -> {
+                val url = o.optString("url")
+                if (url.isNotBlank()) {
+                    WebShare.saveImage(context, url)
+                } else {
+                    android.widget.Toast.makeText(
+                        context.applicationContext,
+                        "No photo found",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
             else -> Unit
         }
     }
@@ -1207,6 +1239,8 @@ class WebEngine(
                 image = image?.takeIf { it.isNotBlank() },
                 label = element.linkText ?: element.altText ?: element.title,
                 video = video?.takeIf { it.isNotBlank() },
+                x = x,
+                y = y,
             )
         }
     }

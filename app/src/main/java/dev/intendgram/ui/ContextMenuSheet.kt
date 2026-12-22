@@ -52,6 +52,7 @@ fun ContextMenuSheet(
     onShareImage: (String) -> Unit,
     onSaveVideo: (String) -> Unit,
     onShareVideo: (String) -> Unit,
+    onDownloadPhoto: ((Int, Int) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -103,6 +104,7 @@ fun ContextMenuSheet(
                 val link = target.link?.takeIf { it.isNotBlank() }
                 val image = target.image?.takeIf { it.isNotBlank() }
                 val video = target.video?.takeIf { it.isNotBlank() }
+                val hasPhotoCoords = target.x != 0 || target.y != 0
 
                 if (link != null && image == null && video == null) {
                     SheetAction(Icons.Rounded.OpenInBrowser, "Open link") { onOpen(link) }
@@ -123,6 +125,13 @@ fun ContextMenuSheet(
                     SheetAction(Icons.Rounded.ContentCopy, "Copy video link") { onCopy(video) }
                     if (link != null) {
                         SheetAction(Icons.Rounded.OpenInBrowser, "Open link") { onOpen(link) }
+                    }
+                }
+                // Fallback: if long-press didn't hit a specific media element,
+                // offer to download the best photo at those coordinates
+                if (hasPhotoCoords && onDownloadPhoto != null) {
+                    SheetAction(Icons.Rounded.Download, "Download photo") {
+                        onDownloadPhoto(target.x, target.y)
                     }
                 }
             }

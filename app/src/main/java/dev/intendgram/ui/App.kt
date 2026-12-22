@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -184,6 +185,7 @@ fun IntendgramRoot(
                             Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
                         },
                         onOpenInBrowser = engine::openInBrowser,
+                        onDownloadPhoto = { engine.resolvePhoto() },
                         onAbout = { screen = Screen.About },
                     )
                 }
@@ -330,6 +332,10 @@ fun IntendgramRoot(
                     engine.dismissContextMenu()
                     engine.shareVideo(url)
                 },
+                onDownloadPhoto = { x, y ->
+                    engine.dismissContextMenu()
+                    engine.resolvePhoto(x, y)
+                },
                 onDismiss = engine::dismissContextMenu,
             )
         }
@@ -372,6 +378,7 @@ private fun TopBar(
     onSharePage: () -> Unit,
     onCopyLink: () -> Unit,
     onOpenInBrowser: () -> Unit,
+    onDownloadPhoto: (() -> Unit)? = null,
     onAbout: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -459,6 +466,9 @@ private fun TopBar(
                     }
                     MenuItem(Icons.Rounded.OpenInBrowser, "Open in browser", enabled = true) {
                         menu = false; onOpenInBrowser()
+                    }
+                    MenuItem(Icons.Rounded.Download, "Download photo", enabled = onDownloadPhoto != null) {
+                        menu = false; onDownloadPhoto?.invoke()
                     }
                     MenuItem(Icons.Rounded.Info, "About", enabled = true) {
                         menu = false; onAbout()
